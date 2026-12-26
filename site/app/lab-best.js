@@ -6,7 +6,7 @@ export const KINDS = [['', 'Best fit', 'Any unit: the one that does the most for
 const ROUNDS = [[220, 40], [700, 14], [2200, 5]], LAST = 7000; // milliseconds each unit gets, and how many stay
 
 // a few searches at a time, each away from the page
-function crew(n) {
+export function crew(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))) {
   const free = Array.from({ length: n }, () => new Worker(new URL('./lab-worker.js', import.meta.url), { type: 'module' })), queue = [], all = [...free]; let over = false;
   const next = () => { while (!over && free.length && queue.length) { const w = free.pop(), { msg, ok, no } = queue.shift(); w.onerror = () => no(new Error('The search could not run in this browser.')); w.onmessage = ({ data }) => { if (data.p != null) return; free.push(w); if (data.error) no(new Error(data.error)); else ok(data.done); next(); }; w.postMessage(msg); } };
   return { do: msg => new Promise((ok, no) => { queue.push({ msg, ok, no }); next(); }), end() { over = true; for (const w of all) w.terminate(); } };
@@ -24,8 +24,8 @@ export function jobsFor(U, x, kind) {
  *  gearFor(order, jobs, lead) -> gear or null; start: the plan now; keep: a unit that always reaches the last round
  *  -> { base, list: [{ u, job, order, jobs, lead, gear, plan, tot, log, v }] } or null when stopped */
 export async function bestUnits({ K, five, jobs, kind, cands, gear5, quick, leads, gearFor, race, turns, burst, start, keep = null, step, hold }) {
-  const pool = crew(Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))); let gone = false; hold(() => { gone = true; pool.end(); });
-  const pack = (order, gear, by, js, ms, plan) => pool.do({ K: { units: Object.fromEntries(order.map(u => [u, K.units[u]])), races: K.races, tap: K.tap }, order, gear, race, lead: by, was: null, o: { goal: { burst, jobs: js }, turns, ms, seed: 7, start: plan } });
+  const pool = crew(); let gone = false; hold(() => { gone = true; pool.end(); });
+  const pack = (order, gear, by, js, ms, plan, seed = 7) => pool.do({ K: { units: Object.fromEntries(order.map(u => [u, K.units[u]])), races: K.races, tap: K.tap }, order, gear, race, lead: by, was: null, o: { goal: { burst, jobs: js }, turns, ms, seed, start: plan, shore: ms === LAST } });
   const five5 = p => Object.fromEntries(Object.entries(p || {}).map(([t, x]) => [t, Object.fromEntries(five.map(u => [u, x[u]]).filter(e => e[1] != null))])), plan5 = five5(start);
   // everyone is compared the same way: nobody new is forced to burst, unless that was asked for
   const mark = (x, plan, gear, job) => {
@@ -51,9 +51,14 @@ export async function bestUnits({ K, five, jobs, kind, cands, gear5, quick, lead
       x.jobs = { ...jobs, ...(x.job ? { [x.u]: x.job } : {}) }; const g = await gearFor(x.order, x.jobs, x.lead, gear5); if (gone) return null; if (g) { x.gear = g; last.push(x); }
     }
     done = 0; const tick = () => { done++; if (!gone) say(3, .6 + .4 * done / (last.length + 1), 'Working out the turns for the last few'); };
-    const [base] = await Promise.all([pack(five, gear5, base5.by, jobs, LAST, plan5).then(r => (tick(), r)), ...last.map(async x => { const r = await pack(x.order, x.gear, x.by, x.jobs, LAST, x.plan); Object.assign(x, { plan: r.plan, tot: r.tot, log: r.log, bad: r.bad }); x.v = mark(x, r.plan, x.gear, neutral ?? x.job); tick(); })]);
+    // one short search can land far below what a party can do, which would make every newcomer look better than it is. So the five get
+    // a search from their own turns and one from each finalist's, and each finalist gets two
+    const top = (a, b) => (!a || b.v > a.v ? b : a), less = (x, p) => Object.fromEntries(Object.entries(p).map(([t, a]) => [t, Object.fromEntries(five.map(u => [u, Array.isArray(a[u]) ? a[u].filter(m => !m.endsWith(`>${x.u}`)) : a[u]]))])), ran = last.map(x => less(x, x.plan));
+    const [base] = await Promise.all([Promise.all([plan5, ...ran].map((p, i) => pack(five, gear5, base5.by, jobs, LAST, Object.keys(p).length ? p : null, 7 + i))).then(l => (tick(), l.reduce(top, null))), ...last.map(async x => { const r = (await Promise.all([7, 19].map(s => pack(x.order, x.gear, x.by, x.jobs, LAST, x.plan, s)))).reduce(top, null); Object.assign(x, { plan: r.plan, tot: r.tot, log: r.log, bad: r.bad }); x.v = mark(x, r.plan, x.gear, neutral ?? x.job); tick(); })]);
     if (gone) return null;
-    return { base, list: last.filter(x => !x.bad.length).sort((a, b) => b.v - a.v) };
+    // attackers and "best fit" are listed by the burst, the number the page shows; other jobs by how well they do them
+    const by = !kind || kind === 'A' ? x => x.tot[burst - 1] : x => x.v;
+    return { base, list: last.filter(x => !x.bad.length).sort((a, b) => by(b) - by(a)) };
   } catch (e) { if (gone) return null; throw e; } finally { pool.end(); }
 }
 

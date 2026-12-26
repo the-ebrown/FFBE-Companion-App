@@ -119,7 +119,7 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
   if (b.vc && vc) for (const l of vcLines(vc, vcLv)) { if (whoFits(l.who, u, cats)) lines.push({ src: l.src, kind: 'vc', t: l.t }); else if (parseLine(l.t)) unfit.push({ src: l.src, text: `[${l.who}] ${l.t} (not for this unit)` }); }
 
   const pct = Object.fromEntries(STATS.map(k => [k, []])), boost = Object.fromEntries(STATS.map(k => [k, []])), flat = Object.fromEntries(STATS.map(k => [k, []]));
-  const res = {}, notCounted = [...unfit, ...notStacked], extra = { kill: {}, ail: {} }, addX = (o, k, x) => (o[k] ??= []).push(x);
+  const res = {}, conds = [], notCounted = [...unfit, ...notStacked], extra = { kill: {}, ail: {} }, addX = (o, k, x) => (o[k] ??= []).push(x);
   const wornKeys = new Set([...worn.map(w => 'e' + w.id), ...(b.mat || []).filter(Boolean).map(id => 'm' + id)]);
   for (const L of lines) {
     if (L.gate && !L.gate.some(k => wornKeys.has(k))) { notCounted.push({ src: L.src, text: `${L.t} (needs this unit's Trust Master or Super Trust reward)` }); continue; }
@@ -134,6 +134,7 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
     // a stat line in another shape ("for 3 turns when HP drops below") is a timed buff: listed, not counted
     if (!p) { if (/^(Increase|Reduce|Decrease) (HP|MP|ATK|DEF|MAG|SPR|equipment)\b/.test(L.t)) notCounted.push({ src: L.src, text: L.t }); continue; }
     const ok = condHolds(p.cond, facts);
+    if (p.cond && ok !== null) conds.push({ src: L.src, kind: L.kind, text: L.t, on: ok }); // Team Lab: which bonuses with a condition work here
     if (ok === null) { notCounted.push({ src: L.src, text: L.t }); continue; }
     if (!ok) continue;
     for (const x of p.mods) {
@@ -213,7 +214,7 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
   for (const { it } of worn) for (const [el, v] of Object.entries(it.equip?.stats?.status_resist || {})) addA(ailAs(el), +v || 0, it.name);
   for (const [el, v] of Object.entries(es?.resist || {})) if (AILMENTS.includes(ailAs(el))) addA(ailAs(el), +v || 0, es.label);
   for (const [el, l] of Object.entries(extra.ail)) for (const x of l) addA(el, x.v, x.src);
-  return { lv, stats, res: R, ail: AR, more: battleBonuses(extra), notCounted, capped, gear: worn, materia: mats };
+  return { lv, stats, res: R, ail: AR, more: battleBonuses(extra), notCounted, conds, capped, gear: worn, materia: mats };
 }
 // sums of the battle bonuses: { lbTurn: { total, top, cap, parts }, …, kill: [{ race, p, m, parts }] }. Magic evasion doesn't add up:
 // only the highest counts. A killer line that ignores the limit may go 50% over it.

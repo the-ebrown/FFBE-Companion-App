@@ -2717,7 +2717,17 @@ a.sk-link { color: inherit; text-decoration: none; } a.sk-link:hover, a.sk-link:
 @media (min-width: 900px) { .enh-dlg { width: min(860px, 92vw); max-width: 860px; } }
 
 /* ---------- Team Lab: the Turn planner (lab.js) and the runner-up weapons under each gear card ---------- */
-.lab-sec { margin-top: 22px; }
+.lab-sec { margin-top: 22px; scroll-margin-top: calc(var(--hdr-h, 60px) + 60px); }
+.lab-rs { display: block; font-size: 12px; line-height: 1.35; color: #7fe3ab; } .lab-rs[data-use="backup"], .lab-rs[data-use="unseen"] { color: var(--dim); } .lab-rs[data-use="safety"] { color: var(--cyan-hi); }
+.lab-cd { display: block; font-size: 12px; line-height: 1.35; color: var(--text); } .lab-cd[data-on="0"] { color: var(--dim); }
+.lab-verdict { margin: 0 0 10px; font: 700 17px/1.35 var(--f-ui); color: #7fe3ab; } .lab-verdict[data-ok="1"] { color: var(--gold-hi); } .lab-verdict[data-ok="0"], .lab-wk { color: #ff9d94; } .lab-ok { color: #7fe3ab; }
+.lab-ready { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }
+.lab-ready li { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid #ffffff22; border-radius: 10px; background: rgba(8, 12, 40, .55); font-size: 14px; } .lab-ready li > span:last-child { display: grid; gap: 2px; } .lab-mk { font-weight: 800; color: #7fe3ab; } .lab-ready [data-ok="1"] .lab-mk { color: var(--gold-hi); } .lab-ready [data-ok="0"] .lab-mk { color: #ff9d94; }
+.lab-bd > summary { cursor: pointer; min-height: 40px; padding: 8px 0; } .lab-bd[open] > summary { margin-bottom: 8px; }
+.lab-build { display: grid; gap: 12px; } .lab-build > p, .lab-build > .lab-go { margin: 0; }
+.lab-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; margin-bottom: 10px; }
+.lab-side { display: grid; gap: 6px; padding: 10px 12px; text-align: left; color: var(--text); border: 1px solid #ffffff33; border-radius: 12px; background: rgba(8, 12, 40, .55); cursor: pointer; }
+.lab-side[aria-pressed="true"] { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); } .lab-side:disabled { opacity: .6; cursor: default; } .lab-sh { display: flex; align-items: center; font: 700 15px var(--f-ui); } .lab-si { display: flex; flex-wrap: wrap; gap: 4px; }
 .lab-party { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 10px; margin-bottom: 10px; }
 .lab-u { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 6px 10px; align-items: center; padding: 10px; border: 1px solid #ffffff22; border-radius: 12px; background: rgba(8, 12, 40, .55); }
 .lab-u[data-lead] { border-color: var(--gold); }
@@ -2739,7 +2749,7 @@ a.sk-link { color: inherit; text-decoration: none; } a.sk-link:hover, a.sk-link:
 .lab-by { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 14px; } .lab-by > span { display: inline-flex; align-items: center; gap: 5px; }
 .lab-weak { margin-top: 10px; font-size: 14px; } .lab-weak summary, .lab-calc summary { cursor: pointer; min-height: 32px; display: list-item; padding: 6px 0; font-weight: 600; }
 .lab-turns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 500px), 1fr)); gap: 14px; align-items: start; }
-.lab-t { min-width: 0; padding: 12px; border-radius: 12px; border: 1px solid #ffffff22; background: rgba(8, 12, 40, .6); scroll-margin-top: calc(var(--hdr-h, 60px) + 10px); }
+.lab-t { min-width: 0; padding: 12px; border-radius: 12px; border: 1px solid #ffffff22; background: rgba(8, 12, 40, .6); scroll-margin-top: calc(var(--hdr-h, 60px) + 60px); }
 .lab-t > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; } .lab-t h3 { margin: 0; font: 700 18px var(--f-display); }
 .lab-td { margin-left: auto; font: 700 17px var(--f-ui); color: var(--gold-hi); font-variant-numeric: tabular-nums; }
 .lab-r { display: grid; grid-template-columns: 172px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 0; border-top: 1px solid #ffffff22; }

@@ -25,7 +25,7 @@ function apply(s, u, fx, t, ally) {
       case '171': for (const w of who) { const m = v[1] === '2' ? 'M' : 'P', key = `mod${m}${v[5]}`; s.mods[w][m].add(key); put(s.b[w], key, +v[3] / 100, t, Math.min(99, +v[4])); } break;
       case '95': for (const w of who) for (let e = 0; e < 8; e++) if (+v[e]) put(s.b[w], `imb${e}`, 1, t, +v[8]); break;
       case '33': if (tg === '1') for (let e = 0; e < 8; e++) if (+v[e] < 0) put(s.en, `res${e}`, -v[e], t, +v[9]); break;
-      case '24': if (tg === '1') { put(s.en, 'DEF', -v[1], t, +v[4]); put(s.en, 'SPR', -v[3], t, +v[4]); } break;
+      case '24': if (tg === '1') { put(s.en, 'DEF', -v[1], t, +v[4]); put(s.en, 'SPR', -v[3], t, +v[4]); put(s.en, 'ATK', -v[0], t, +v[4]); put(s.en, 'MAG', -v[2], t, +v[4]); } break;
       case '163': for (const w of v[0].split('&')) put(s.en, `wt${w}`, +v[1], t, +v[4]); break;
       case '160': for (const [q, L] of x) { if (q === '2') s.fe = { v: L.map(n => -n), end: t + v[0] - 1 }; if (q === '10') s.fa = { v: L, end: t + v[0] - 1 }; } break;
       case '125': for (const w of who) s.lb[w] = Math.min(FULL, s.lb[w] + +v[0]); break;
@@ -132,7 +132,7 @@ export function simulate(K, order, plan, gear, race = 0, lead = 2000, tap = null
     const low = k => Math.min(...order.map(u => live(s.b[u], k, t)));
     // someone covering takes the hits for everyone: what counts then is what that unit takes
     const cov = (k, mit) => { let c = null; for (const u of order) { const n = live(s.b[u], k, t); if (n) { const r = 1 - (1 - n / 100) * (1 - live(s.b[u], mit, t) / 100) * (1 - live(s.b[u], 'mitg', t) / 100); if (!c || r > c.r) c = { u, r }; } } return c; };
-    log.push({ t, cov: { p: cov('covP', 'mit18'), m: cov('covM', 'mit19') }, heal: low('heal'), lb0, mp0, lb1: { ...s.lb }, mp1: { ...s.mp }, d, hits, mit: { p: low('mit18'), m: low('mit19'), g: low('mitg') }, rev: low('rev'), brk: [live(s.en, 'DEF', t), live(s.en, 'SPR', t)] });
+    log.push({ t, cov: { p: cov('covP', 'mit18'), m: cov('covM', 'mit19') }, heal: low('heal'), lb0, mp0, lb1: { ...s.lb }, mp1: { ...s.mp }, d, hits, mit: { p: low('mit18'), m: low('mit19'), g: low('mitg') }, rev: low('rev'), brk: [live(s.en, 'DEF', t), live(s.en, 'SPR', t)], weak: [live(s.en, 'ATK', t), live(s.en, 'MAG', t)] });
   }
   return { tot, bad, log, once: Object.keys(used).filter(k => { const i = k.lastIndexOf(' '); return K.units[k.slice(0, i)].moves[k.slice(i + 1)].once; }).length };
 }
@@ -161,6 +161,8 @@ export function worth(K, order, plan, gear, race, lead, goal = null) {
     // a tank should be the one taking the hits, and a healer should heal, on the turns they aren't bursting
     if (tank.T && !l.cov.p) safe *= .97; if (tank.W && !l.cov.m) safe *= .97; if (tank.H && !l.heal) safe *= .985;
   });
+  // jobs the party has to have done, whoever does them: 40% for never, all of it for every turn
+  for (const n of goal?.need || []) safe *= .4 + .6 * log.filter(l => (n === 'H' ? l.heal : l.cov[n === 'T' ? 'p' : 'm'])).length / log.length;
   next.sort((a, b) => b - a).slice(0, 3).forEach((x, i) => { v += x * [.5, .25, .12][i]; });
   // a once-per-battle move has to earn its place: spent for nothing, it is missing later
   return { v: v * safe * .9985 ** once * .97 ** Math.min(bad.length, 40), tot, bad, log };
@@ -170,8 +172,8 @@ export const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let 
 const copyPlan = p => Object.fromEntries(Object.entries(p).map(([t, x]) => [t, Object.fromEntries(Object.entries(x).map(([u, a]) => [u, Array.isArray(a) ? a.slice() : a]))]));
 const base = m => m.split('>')[0];
 
-/** start: a plan to improve, or null; ms: time to spend; step(share done, best) is called now and then and may return a promise */
-export async function findTurns(K, order, gear, race, lead, { turns = 8, ms = 12000, seed = 1, start = null, step = null, goal = null } = {}) {
+/** start: a plan to improve, or null; ms: time to spend; rough: skip the tidying, for comparing many parties; step(share done, best) is called now and then and may return a promise */
+export async function findTurns(K, order, gear, race, lead, { turns = 8, ms = 12000, seed = 1, start = null, step = null, goal = null, rough = false } = {}) {
   const R = rng(seed), pick = l => l[Math.floor(R() * l.length)], C = Object.fromEntries(order.map(u => [u, movesFor(K, u, order)]));
   const some = (u, n) => { const l = C[u].slice(), o = []; while (o.length < n && l.length) { const x = l.splice(Math.floor(R() * l.length), 1)[0]; if (!o.some(y => base(y) === base(x))) o.push(x); } return o; };
   const T = Array.from({ length: turns }, (_, i) => i + 1), max = u => (K.units[u].slots4 ? 4 : K.units[u].slots);
@@ -206,6 +208,7 @@ export async function findTurns(K, order, gear, race, lead, { turns = 8, ms = 12
     }
     if (bv > topV) { top = best; topV = bv; }
   }
+  if (rough) return { plan: top, ...worth(K, order, top, gear, race, lead, goal) }; // a quick look: tidying takes seconds, whatever ms says
   await step?.(.92, topV);
   return tidy(K, order, top, gear, race, lead, C, goal);
 }
