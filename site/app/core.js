@@ -430,3 +430,13 @@ export function edgeFade(el) {
   (fades ??= new ResizeObserver(es => es.forEach(e => fade(e.target)))).observe(el);
   return el;
 }
+
+/* ---------- Trusted Types: the only code addresses the app may load by itself ---------- */
+// the service worker, and Team Lab's search worker; anything else is refused
+const OWN = new Set(['sw.js', 'app/lab-worker.js']);
+let policy = null;
+export const ownScript = src => {
+  if (!window.trustedTypes) return src;
+  policy ??= trustedTypes.createPolicy('companion', { createScriptURL: s => { if (OWN.has(s)) return s; throw new TypeError('not one of the app\'s own files'); } });
+  return policy.createScriptURL(src);
+};

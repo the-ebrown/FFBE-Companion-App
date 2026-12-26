@@ -27,7 +27,7 @@ export function goalOf(K, order, u, lead) {
   return { at: [3.9, 4.8, 5.7, 6.5, 7.3], stat: 1007 * (lead + g.atk) / 100, lb: g.lb, kill: g.kill, imp: g.imp };
 }
 /** picks gear for `who` (keys of K.units), given what the others wear. -> { key: gear as the simulator reads it } */
-export async function pickFor(K, order, who, { set, race, leads, jobs = {}, worn = {}, step = null, stopped = () => false }) {
+export async function pickFor(K, order, who, { set, race, ev = null, leads, jobs = {}, worn = {}, step = null, stopped = () => false }) {
   const { pickGear } = await import('./gearview.js'), { gearOf } = await import('./lab-gearof.js'), taken = new Map(), add = (k, id) => { if (id) taken.set(k + id, (taken.get(k + id) || 0) + 1); };
   for (const g of Object.values(worn)) { const b = g?.b; if (!b) continue; for (const i of Object.values(b.eq || {})) add('e', i); for (const i of b.mat || []) add('m', i); add('v', b.vc); add('s', b.es?.id); }
   const out = {}, mem = (await Promise.all(who.map(async u => { const m = await memberOf(K.units[u].uid); return m && Object.assign(m, { unit: u, job: jobs[u] || (K.units[u].mag ? 'M' : 'P') }); }))).filter(Boolean);
@@ -35,7 +35,7 @@ export async function pickFor(K, order, who, { set, race, leads, jobs = {}, worn
   mem.sort((a, b) => !!jobs[a.unit] - !!jobs[b.unit] || K.units[b.unit].mod - K.units[a.unit].mod);
   for (const [i, m] of mem.entries()) {
     if (stopped()) return null; step?.(i, mem.length, m);
-    const u = m.unit, hits = !jobs[u] && K.units[u].mod, got = await pickGear([m], { mode: MODE[set], ctx: { weak: new Set(), resist: new Set(), races: [], bonus: new Map() }, taken, friend: null, goal: hits ? { [m.id]: goalOf(K, order, u, leads[u] || 0) } : null, ev: { res: {}, els: [], races: race ? [RN[race - 1]] : [] }, copyOf: () => ({ f: 'NV+', lv: 130, ex: 3, full: 1 }) });
+    const u = m.unit, hits = !jobs[u] && K.units[u].mod, got = await pickGear([m], { mode: MODE[set], ctx: { weak: new Set(), resist: new Set(), races: [], bonus: new Map() }, taken, friend: null, goal: hits ? { [m.id]: goalOf(K, order, u, leads[u] || 0) } : null, ev: { res: ev?.res || {}, els: ev?.els || [], races: race ? [RN[race - 1]] : ev?.races || [] }, copyOf: () => ({ f: 'NV+', lv: 130, ex: 3, full: 1 }) });
     const g = got.get(m); if (!g) continue;
     for (const x of g.sel) if (x) add(x.k, x.id);
     const { n, ...b } = g.build; out[u] = await gearOf({ id: m.id, builds: [b], b: 0 }, !!K.units[u].mag); out[u].job = m.job;

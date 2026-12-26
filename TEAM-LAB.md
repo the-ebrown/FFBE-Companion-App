@@ -25,10 +25,10 @@ planner and a gear picker that counts more of what makes a limit burst hit hard.
   items with a passive that counts once; the picker and the stats page both follow it.
 - One-only materia: the companion's list, once per unit.
 
-**Turn planner** (`#/turns`): any party of up to six Neo Vision+ units (172), and any of them twice ("+ 2nd Daisy").
+**Turn planner** (`#/turns`): any party of up to six Neo Vision+ units (172), and any of them twice.
 The six it started with have prepared gear and turns. For any other party the gear is picked (5 to 10 seconds a unit) and the turns searched when you open it.
 Each unit has a job: attacks, supports, tanks physical or magic, heals. All but attackers wear gear for that job and need not join the burst. Each card says whether the leader skill boosts that unit, and how many each possible leader would cover.
-"Open this party in the Team Builder" takes the party and its gear there (a sixth unit goes in the friend's place), "Copy as text" copies it with every source, and "Bring back my earlier team" restores what was there.
+Units, gear and boss are changed in the Team Builder; "Copy as text" copies the party with every source.
 
 ## Files
 | File | What |
@@ -38,6 +38,7 @@ Each unit has a job: attacks, supports, tanks physical or magic, heals. All but 
 | `site/app/lab-party.js` | what a party brings, read from skill text |
 | `site/games/ffbe/data/lab/` | the six units' moves, gear sets, prepared plans, trust bonuses |
 | `site/app/lab-units.js` | the other units: their data, and gear for any party |
+| `site/app/lab-deep.js`, `lab-team.js`, `lab-boss.js`, `lab-why.js` | the deep search, the fight's data, the reasons |
 | `tools/lab-export/units.py`, `unit-ids.json` | reads every NV+ unit's moves from the game tables; prints any difference from the six checked by hand |
 | `tools/lab-gear.mjs` | adds chain cap lines and EX marks to `gear-fx.json`; run again after taking a newer one from upstream |
 | `tools/lab-sets.mjs` | picks the prepared gear sets and the pull order from the whole game, never from a save (about 20 minutes); then run `lab-plans.mjs`, `lab-plans-share.mjs`, `lab-plans-fill.mjs` |
@@ -78,7 +79,9 @@ Changes to the companion's own files are marked `Team Lab`.
 - Other units' moves are read by a program, not checked by hand. 165 of 172 limit bursts match the companion's text. Not counted: esper (evoke) limit bursts, Tifa's second form, Neo Exdeath's second form; morale counts as 100%.
 - A tank that isn't covering costs 3% a turn, a healer that isn't healing 1.5%.
 - Team Builder: "Add to my box" (one unit) and "Add party to my box" keep units with the form, level and gear they have there.
-- "Build me the best team" (`site/app/lab-team.js`; without the page: `node tools/lab-team.mjs 5 T,H`): starts from up to 90 parties, one for each useful leader, then keeps replacing the member that matters least in the best few. All units are searched in Signature gear; the last few parties get the gear asked for and a longer search. Five to seven minutes. It is the best party found, not a proof, and two runs can differ. "Must have" counts the turns a job is done, whoever does it; "Find the best turns" afterwards does not keep to it. Two forms or two copies of one unit never join together. The result is kept beside your own party ("My party" / "Built for me", stored as `lab.sides`); it never replaces yours unless you press "Make this my party".
-- "Pick the sixth unit for me" (`site/app/lab-best.js`): tries every NV+ unit in the free place, in the party's own turn plan. Three quick rounds use `data/lab/units-gear.json` (each unit's best gear strength; rebuild with `tools/lab-unit-gear.mjs`), then the last five get real gear and a longer search. Quick rounds can drop a unit that a long search would have liked. The leader is whoever's skill reaches the most, with and without the newcomer, so a newcomer can't win only by replacing a poor leader. "Best fit" and "Attacker" are listed by the burst; the other jobs also count later turns and how well the job is done. A party that comes in from the Team Builder starts without the last party's jobs and leader.
+- Two pages, one job each. **Team Builder**: who, which gear, which boss. **Turn planner**: how to play that party (damage, strengths and weaknesses, turns). `#/turns` without a party opens the one in the Team Builder.
+- Team Builder, "How to pick": **Quick** is the companion's own auto-pick, unchanged. **Deep** (`lab-deep.js`, search in `lab-team.js`; without the page: `node tools/lab-team.mjs 5 T,H`) plays whole fights: up to 60 starting parties, then replaces the member that matters least in the best few. About four minutes. It is the best party found, not a proof. Locked units stay, at most one unit (the friend) may come from outside your units, and your party stays until you choose one from the list. "Keep these five, find the best sixth" is the same search with five units locked. Two forms or copies of one unit never join together.
+- Must-haves (physical cover, magic cover, healing, auto-revive) come from the event's data and can be changed. They count the turns each is done, whoever does it; "Find the best turns" afterwards does not keep to them.
+- Bosses (`site/app/lab-boss.js`, from `data/team-events/`): race, element resistances and break immunities count in the damage and the plan; fixed damage, attacks that can't be covered, dispels and ailments are listed as warnings. With several bosses the resistances are averaged. Boss DEF and SPR aren't in the data, so the damage compares parties and can't say on which turn a boss falls.
 - Reasons (`site/app/lab-why.js`): every move and every piece of gear is taken out in turn and the fight played again; what gets worse is its reason. Gear cards also list each bonus with a condition ("with two weapons") as working or not used. "Strengths and weaknesses" grades burst, next burst, leader, physical and magic hits, healing, revive, boss breaks.
-- `shore()` in the same file runs after every long search: slots that add nothing go to protection, healing and breaks, repeats are taken out, and the burst stays within 0.2%. The party builder now starts at five plus one with physical cover, magic cover and healing asked for.
+- `shore()` in the same file runs after every long search: slots that add nothing go to protection, healing and breaks, repeats are taken out, and the burst stays within 0.2%.

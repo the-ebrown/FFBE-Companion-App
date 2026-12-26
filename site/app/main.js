@@ -1,5 +1,5 @@
 // main.js: boots the chosen game, builds the shell (header, nav) and routes hash URLs.
-import { G, bootGame, labGates, h, img, asset, appVersion, versionLabel, fmt, artBoxes, fillTo } from './core.js';
+import { G, bootGame, labGates, h, img, asset, appVersion, versionLabel, fmt, artBoxes, fillTo, ownScript } from './core.js';
 import * as V from './views.js';
 import * as I from './items.js';
 import * as EV from './events.js';
@@ -87,7 +87,7 @@ let lastHash = null;
 }
 
 // the content policy asks for a checked address wherever code is loaded (Trusted Types): only the app's own service worker
-const ownScript = src => (window.trustedTypes ? trustedTypes.createPolicy('companion', { createScriptURL: s => { if (s === 'sw.js') return s; throw new TypeError('not one of the app\'s own files'); } }).createScriptURL(src) : src);
+// (the policy is ownScript in core.js: Team Lab's search worker needs it too)
 
 /* The one big movement of the app (2026-12-24): the picture you tap travels into the page it opens, and Back shrinks it into
    its place on the list again (owner: "like a zoom out"). The picture on the list and the main picture of the page get one

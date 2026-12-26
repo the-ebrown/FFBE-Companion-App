@@ -2,9 +2,9 @@
 // Code, pages and data: network first, so an update shows on the next load; the last copy is used offline.
 // Art and fonts: cache first (their file names change when the picture does). Nothing is precached beyond
 // the engine, so the cache holds only what this device has opened.
-const VERSION = 'b21-lab12';
+const VERSION = 'b21-lab14';
 const CODE = `companion-code-${VERSION}`, ART = `companion-art-${VERSION}`;
-const ENGINE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'app/app.css', 'app/bestiary.js', 'app/box.js', 'app/boxunit.js', 'app/collection.js', 'app/copies.js', 'app/core.js', 'app/esperboard.js', 'app/espers.js', 'app/events.js', 'app/expeditions.js', 'app/fx-lang.js', 'app/fx-lines.js', 'app/fx.js', 'app/gearpick.js', 'app/gearview.js', 'app/handbook.js', 'app/i18n-key.js', 'app/i18n.js', 'app/itemfx.js', 'app/items.js', 'app/lab.js', 'app/lab-party.js', 'app/lab-gearof.js', 'app/lab-sim.js', 'app/lab-units.js', 'app/lab-best.js', 'app/lab-team.js', 'app/lab-why.js', 'app/lab-worker.js', 'app/look.js', 'app/main.js', 'app/offline.js', 'app/partyrules.js', 'app/release.js', 'app/save.js', 'app/search-index.js', 'app/skillkey.js', 'app/skills.js', 'app/stats.js', 'app/team.js', 'app/teamscore.js', 'app/template.js', 'app/tiers.js', 'app/units.js', 'app/views.js', 'app/visioncards.js',
+const ENGINE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'app/app.css', 'app/bestiary.js', 'app/box.js', 'app/boxunit.js', 'app/collection.js', 'app/copies.js', 'app/core.js', 'app/esperboard.js', 'app/espers.js', 'app/events.js', 'app/expeditions.js', 'app/fx-lang.js', 'app/fx-lines.js', 'app/fx.js', 'app/gearpick.js', 'app/gearview.js', 'app/handbook.js', 'app/i18n-key.js', 'app/i18n.js', 'app/itemfx.js', 'app/items.js', 'app/lab.js', 'app/lab-party.js', 'app/lab-gearof.js', 'app/lab-sim.js', 'app/lab-units.js', 'app/lab-deep.js', 'app/lab-boss.js', 'app/lab-team.js', 'app/lab-why.js', 'app/lab-worker.js', 'app/look.js', 'app/main.js', 'app/offline.js', 'app/partyrules.js', 'app/release.js', 'app/save.js', 'app/search-index.js', 'app/skillkey.js', 'app/skills.js', 'app/stats.js', 'app/team.js', 'app/teamscore.js', 'app/template.js', 'app/tiers.js', 'app/units.js', 'app/views.js', 'app/visioncards.js',
   'games/index.json'];
 
 self.addEventListener('install', e => {

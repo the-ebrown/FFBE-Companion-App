@@ -5,6 +5,7 @@
 // (tools/<game>-team.mjs). Words, roles and goals come from game.json "team"; nothing here reads skill text.
 // The address carries the whole team (u=, fr=, ev=, d=, goal=, pool=), so a link reopens it.
 import { G, load, rows, h, img, fmt, store, toast, search, cmp, STATS, onInput, put, unitFile, closeBeside, lightUp, holdPressed, once, localDay } from './core.js';
+import { fromFight } from './lab-boss.js';
 import { section, why, pill, jumpBar } from './views.js';
 import { readBox } from './box.js';
 import { saveCopies, boxCopies, addBoxCopy, removeBoxCopy, spelledOut, updateCopy, ownedUnitIds, ownedItems, buildsOf } from './copies.js';
@@ -567,6 +568,8 @@ export async function teamView() {
       ['box', 'My box', nBox ? `${units(nBox)} you added here` : 'Empty: add units in My Box', 'kind-chest.webp'], ['all', 'Every unit', 'Plan with units you don\'t own', 'nav-units.webp']]);
     const gearCards = cards('Equip them with', st.gear, v => { st.gear = v; }, [hasSave ? ['own', 'Best I own', 'Only gear in your save', 'equip-sword.webp'] : null,
       ['all', 'Best in the game', 'Says where to get each piece', 'nav-items.webp'], ['free', 'No extra pulls', 'Crafted, quest and shop gear, and the party\'s own trust rewards', 'nav-items.webp'], ['cow', 'Best + Clash of Wills', 'The same, with the Celestite sets allowed', 'nav-items.webp'], ['no', 'Leave gear alone', 'Only the units change', 'equip-clothes.webp']]);
+    // Team Lab: the quick pick reads what units can do; the deep one plays whole parties turn by turn
+    const howCards = cards('How to pick', deep.on ? 'deep' : 'quick', v => { deep.on = v === 'deep'; store.set('team.deep', deep.on); ctlFor = null; drawCtl(); }, [['quick', 'Quick', 'Good jobs for the fight, in a moment', 'nav-units.webp'], ['deep', 'Deep', 'Plays whole fights to find the strongest party. About four minutes', 'equip-sword.webp']]);
     const er = evRaces(), auto = EV ? (er.length ? er.join(', ') : 'race not known, so any') : null;
     const raceRow = h('div.apk', { role: 'group', 'aria-label': 'Boss race' }, h('p.apk-l', 'Boss race'), h('div.lab-f',
       h('div.lab-c', [...(EV ? [[null, `This event: ${auto}`]] : []), [0, 'Any race'], ...RACES.map((r, i) => [i + 1, r])].map(([v, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(EV ? st.race === v : (st.race ?? 0) === v), onclick() { st.race = v; draw(); } }, t))),
@@ -577,11 +580,11 @@ export async function teamView() {
     drawParties();
     put(ctlEl,
       group('Build for', 'red', navIcon('events'), null, EV ? h('p.tgrp-ev', h('b', EV.title), h('span.small.dim', ' Pick a goal to leave the event.')) : null, goalChips),
-      group('Auto-pick', 'gold', 'assets/icons/cdn-ability_77.png', null, unitCards, gearCards, raceRow,
+      group('Auto-pick', 'gold', 'assets/icons/cdn-ability_77.png', null, howCards, unitCards, gearCards, raceRow, deep.on ? deepOpts() : null,
         h('div.tctl-row.apk-go',
-          h('button.btn.gold', { type: 'button', onclick: runAuto }, 'Auto-pick'),
+          deep.on ? h('button.btn.gold', { type: 'button', disabled: !!deep.stop || null, onclick: () => runDeep() }, 'Deep search') : h('button.btn.gold', { type: 'button', onclick: runAuto }, 'Auto-pick'),
           h('button.btn.sm', { type: 'button', disabled: st.gear === 'no' || !st.slots.some(Boolean) || null, onclick: () => runGear() }, 'Equip this party'),
-          h('button.btn.sm', { type: 'button', disabled: !st.slots.some(Boolean) || null, onclick() { save(); location.hash = `#/turns?u=${[...st.slots, st.friend?.auto ? null : st.friend].filter(Boolean).map(m => m.id).join(',')}&race=${planRace()}&gear=${st.slots.some(m => m && wearing(m)) ? 'team' : 'sig'}`; } }, 'Plan the turns'),
+          h('button.btn.sm', { type: 'button', disabled: !st.slots.some(Boolean) || null, onclick() { save(); location.hash = `#/turns?u=${[...st.slots, st.friend?.auto ? null : st.friend].filter(Boolean).map(m => m.id).join(',')}${st.ev ? `&ev=${encodeURIComponent(st.ev)}&d=${st.d ?? 0}${st.race != null ? `&race=${st.race}` : ''}` : `&race=${planRace()}`}&gear=${st.slots.some(m => m && wearing(m)) ? 'team' : 'sig'}`; } }, 'Plan the turns'),
           h('button.btn.sm', { type: 'button', disabled: !notInBox().length || null, title: 'Adds the party\'s units that My Box doesn\'t have, with the form, level and gear they have here', onclick: () => toBox(notInBox()) }, 'Add party to my box'),
           h('button.btn.sm.ghost', { type: 'button', disabled: !st.slots.some(wearing) || null, title: 'Takes off equipment, materia, espers and vision cards. Your own builds are kept.', onclick: () => unequip(st.slots.filter(Boolean)) }, 'Unequip this party'),
           h('button.btn.sm.ghost', { type: 'button', onclick() {
@@ -589,7 +592,7 @@ export async function teamView() {
           st.slots = st.slots.map(() => null); st.friend = null; draw();
           undoToast('Party cleared', () => { st.slots = keep.slots; st.friend = keep.friend; draw(); });
         } }, 'Clear party'), h('span.apk-sw', ff, bases)),
-        capBox(), ruleBox(),
+        deepEl, capBox(), ruleBox(),
         h('p.fine', 'To keep a unit where it is, tap it and turn on ', h('b', 'Lock in this party'), '. Auto-pick then only fills the other slots.', hasSave ? '' : ' Import your Exvius Offline save to pick from the gear you own.')),
       teamsEl);
   }
@@ -748,6 +751,52 @@ export async function teamView() {
       const was = gearEl.querySelector('details')?.open ?? true;
       put(gearEl, h('details.tgear-box', { open: was || null }, h('summary.sh.tready-h', h('span.gem', { 'aria-hidden': 'true' }), h('span.sh-t', 'Gear for this party'), h('span.pill', { 'data-tone': 'gold' }, `${list.length} equipped`)), el));
     });
+  }
+  /* ---------- Team Lab: the deep search (lab-deep.js) ---------- */
+  const deep = { on: !!store.get('team.deep', false), need: null, needFor: null, stop: null, res: null }, deepEl = h('div.lab-find');
+  const JOBS3 = [['T', 'Physical cover'], ['W', 'Magic cover'], ['H', 'Healing'], ['R', 'Auto-revive']];
+  // what this fight asks for, until the reader says otherwise; another fight starts over
+  const deepNeed = () => { const k = `${st.ev}|${st.d}`; if (deep.needFor !== k) { deep.needFor = k; deep.need = null; } if (deep.need) return deep.need; const g = fight(); return g?.bosses?.length ? fromFight(EV, st.d ?? EV.groups.length - 1).need : ['T', 'W', 'H', 'R']; };
+  function deepOpts() {
+    const on = deepNeed(), full = st.slots.every(Boolean);
+    return h('div.apk', { role: 'group', 'aria-label': 'The party must have' }, h('p.apk-l', 'The party must have'), h('div.lab-f', h('div.lab-c', JOBS3.map(([k, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(on.includes(k)), onclick() { deep.need = JOBS3.map(j => j[0]).filter(x => (x === k ? !on.includes(k) : on.includes(x))); ctlFor = null; drawCtl(); } }, t))),
+      full && !fight()?.solo ? h('div', h('button.btn.sm', { type: 'button', disabled: !!deep.stop || null, onclick: () => runDeep(true) }, 'Keep these five, find the best sixth')) : null,
+      h('p.fine', 'Chooses Neo Vision+ units, each taken as fully raised (level 130, EX+3), and plans their turns. Units you locked stay. Your party stays until you pick one from the list. It works the processor hard for a few minutes, so plug in a laptop.')));
+  }
+  async function runDeep(sixth = false) {
+    const pool = allowed(poolFor(st.pool, 1)), ids = new Set(pool.map(m => m.id)), solo = fight()?.solo; if (!pool.length) { toast('There are no units to pick from. Choose "Every unit", or add units in My Box.'); return; }
+    const say = (p, t) => put(deepEl, h('div.lab-go', h('button.btn.sm', { type: 'button', onclick() { deep.stop?.(); deep.stop = null; put(deepEl); drawDeep(); ctlFor = null; drawCtl(); } }, 'Stop'), h('span.lab-live.small', { role: 'status' }, `${t}… ${Math.round(p * 100)}%`)), h('progress', { max: 1, value: p, 'aria-label': 'Deep search' }));
+    const keep = st.slots.filter(m => m && (sixth || m.pin)).map(m => m.id), race = st.race, d = st.d ?? (EV ? EV.groups.length - 1 : 0), boss = fight()?.bosses?.length ? fromFight(EV, d, race) : null, was = { slots: st.slots.slice(), friend: st.friend, lead: st.lead }, me = {};
+    let halt = () => {}; deep.stop = () => { me.gone = true; halt(); }; say(0, 'Starting'); ctlFor = null; drawCtl();
+    try {
+      const { deepTeams } = await import('./lab-deep.js'), size = sixth || (st.fillFriend && !solo) ? 6 : 5, mine = [...st.slots, sixth ? null : size === 6 ? st.friend : null].filter(Boolean).map(m => m.id);
+      const r = await deepTeams({ may: id => ids.has(id) || ids.has(String(D.ui.shiftOf?.[id] || '')), guest: size === 6, size, keep, mine: sixth ? [] : mine, need: deepNeed(), set: { cow: 'best', free: 'free' }[st.gear] || 'sig', boss, race: race ?? 0, raceAsked: race, step: (p, t) => { if (!me.gone) say(p, t); }, hold: f => { halt = f; } });
+      if (me.gone) return; deep.stop = null; deep.res = null;
+      if (r?.away) toast(`${r.away.map(id => D.ui.byId.get(id)?.name || id).join(', ')} can't be planned: only Neo Vision+ units can.`);
+      else if (!r?.list.length) toast('No party came out of the search. Try with fewer must-haves, or with every unit.');
+      else deep.res = { ...r, was, d, title: EV ? EV.title : null, on: null };
+    } catch (e) { console.error(e); if (me.gone) return; deep.stop = null; toast('The deep search stopped. Try again.'); }
+    ctlFor = null; drawCtl(); drawDeep();
+  }
+  // a party from the list goes into the slots with its gear; "Your party" puts back what was there
+  async function useDeep(x) {
+    const R = deep.res; R.on = x; gearN++;
+    if (!x) { st.slots = R.was.slots.slice(); st.friend = R.was.friend; st.lead = R.was.lead; }
+    else {
+      const make = i => { const id = x.uids[i], old = R.was.slots.find(m => m?.id === id), m = parseM(`${id}~NV3${old?.pin ? '~1' : ''}`); if (!m) return null; return Object.assign(m, { cp: { f: 'NV+', lv: 130, ex: 3, full: 1 }, owned: owned.has(id) }, st.gear === 'no' ? {} : { builds: [jclone(x.builds[i])], b: 0, job: x.builds[i].job }); };
+      st.slots = fiveOf(i => (x.uids[i] ? make(i) : null)); st.friend = x.uids[5] ? Object.assign(make(5), { friend: true, auto: false }) : null; st.lead = x.lead < 5 ? x.lead : null; x.save();
+    }
+    friendFor = null; await draw(); drawDeep(); if (x && st.gear === 'own') await runGear({ quiet: true });
+  }
+  function drawDeep() {
+    const R = deep.res; if (deep.stop) return; if (!R) { put(deepEl); return; }
+    const old = R.list.find(x => x.mine), q = d => `${fmt.num(Math.round(d / 1e15))} Qa`, d0 = old?.tot[2];
+    const row = (title, on, use, body, d) => h('li', { 'data-on': on ? '1' : null }, h('div.lab-ph', h('b', title), d ? h('b.lab-pg', `${q(d)}${d0 && d !== d0 ? ` (${d >= d0 ? '+' : '−'}${Math.abs(Math.round((d / d0 - 1) * 100))}%)` : ''}`) : null), body, on ? h('span.pill', { 'data-tone': 'gold' }, 'In the slots') : h('button.btn.xs', { type: 'button', onclick: use }, 'Use this party'));
+    const info = x => h('ul', x.uids.map((id, i) => h('li', img(D.ui.byId.get(id)?.icon, '', { w: 32, h: 22, cls: 'uic' }), ` ${x.names[i]} `, h('span.dim', [i === x.lead ? 'leader' : null, i === 5 ? 'friend' : null, x.jobs[x.order[i]] ? 'supports' : `${Math.round(x.share[i] * 100)}% of the burst`].filter(Boolean).join(' · ')))),
+      h('li.dim', `Physical cover on ${x.done.T}, magic cover on ${x.done.W}, healing on ${x.done.H} of ${x.tot.length} turns.`), h(x.weak.length ? 'li.lab-wk' : 'li.lab-ok', x.weak.length ? `Weak: ${x.weak.join(', ')}` : '✓ No weak spots'), x.part.length ? h('li.dim', `Could be better: ${x.part.join(', ')}`) : null);
+    put(deepEl, h('p.small', `Found for ${R.title || 'any fight'}, after ${fmt.num(R.tried)} tries. The number is the turn 3 burst before the boss's defense, only for comparing parties. Another search can end a little differently.`), h('ol.lab-pull', row('Your party before', R.on === null, () => useDeep(null), old ? info(old) : null, d0),
+      R.list.filter(x => !x.mine).map((x, i) => row(`${i ? 'Another good party' : 'Best found'}`, R.on === x, () => useDeep(x), info(x), x.tot[2]))));
+    if (R.on) deepEl.append(h('p.fine', 'Press "Plan the turns" to see how to play it.'));
   }
   async function runAuto() {
     const r = rule(), full = poolFor(st.pool, 3), pool = allowed(full);

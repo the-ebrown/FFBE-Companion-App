@@ -27,7 +27,7 @@ export function whyMoves(K, order, plan, gear, race, lead, goal) {
 }
 
 /** the party against what a hard fight asks: -> [{ k, name, ok: 2 good | 1 partly | 0 weak, text }]. Worst turn first in every text. */
-export function report(K, order, plan, gear, race, lead, goal) {
+export function report(K, order, plan, gear, race, lead, goal, boss = null) {
   const r = simulate(K, order, plan, gear, race, lead), n = r.log.length, T0 = goal.burst, A = hittersOf(order, goal, K), out = [], pc = x => `${Math.round(x * 100)}%`, turns = l => `turn${l.length > 1 ? 's' : ''} ${l.join(', ')}`, grade = bad => (!bad ? 2 : bad <= n / 4 ? 1 : 0);
   const joined = A.filter(u => r.log[T0 - 1]?.hits[u]).length, again = r.log.find(l => l.t > T0 && A.every(u => l.hits[u]));
   out.push({ k: 'burst', name: 'Burst', ok: joined === A.length ? 2 : 0, text: `${joined} of ${A.length} attackers burst on turn ${T0}` });
@@ -35,11 +35,13 @@ export function report(K, order, plan, gear, race, lead, goal) {
   const boosted = order.filter(u => (typeof lead === 'number' ? lead : lead?.[u]) > 0).length; out.push({ k: 'lead', name: 'Leader skill', ok: boosted === order.length ? 2 : boosted >= order.length - 1 ? 1 : 0, text: `Reaches ${boosted} of ${order.length} units` });
   for (const [k, name] of [['p', 'Physical hits'], ['m', 'Magic hits']]) {
     const cut = l => Math.max(1 - (1 - l.mit.g / 100) * (1 - l.mit[k] / 100), l.cov[k]?.r || 0), low = r.log.filter(l => cut(l) < .5).map(l => l.t), mid = r.log.filter(l => cut(l) < .7).length, w = [...r.log].sort((a, b) => cut(a) - cut(b))[0], c = r.log.filter(l => l.cov[k]).length;
+    if (boss?.known && !boss.hits[k]) { out.push({ k, name, ok: 2, text: `This fight has no ${k === 'p' ? 'physical' : 'magic'} attacks on record` }); continue; }
     out.push({ k, name, ok: Math.min(grade(low.length), mid ? 1 : 2), text: `At worst ${pc(cut(w))} less damage (turn ${w.t})${low.length && low.length < n ? `. Under 50% on ${turns(low)}` : low.length ? '. Under 50% on every turn' : ''}. Someone covers the party on ${c} of ${n} turns` });
   }
   const dry = r.log.filter(l => !l.heal).map(l => l.t), after = dry.filter(t => t > 1); out.push({ k: 'heal', name: 'Healing', ok: n - dry.length >= n / 2 ? 2 : n - dry.length >= 2 ? 1 : 0, text: `The whole party is healed on ${n - dry.length} of ${n} turns${after.length ? `. Not on ${turns(dry)}` : ''}` });
   const rev = r.log.filter(l => l.rev).length; out.push({ k: 'rev', name: 'Auto-revive', ok: rev >= n / 2 ? 2 : rev ? 1 : 0, text: rev ? `On everyone for ${rev} of ${n} turns` : 'Never on everyone' });
-  const wk = r.log.filter(l => l.weak[0] >= 50 && l.weak[1] >= 50).length; out.push({ k: 'weak', name: 'Boss ATK and MAG break', ok: wk >= n / 2 ? 2 : wk ? 1 : 0, text: `Both cut by at least half on ${wk} of ${n} turns, on a boss that isn't immune to breaks` });
+  if (boss?.brk[0] && boss.brk[2]) out.push({ k: 'weak', name: 'Boss ATK and MAG break', ok: 2, text: 'This boss is immune to both, so the plan doesn\'t count on them' });
+  else { const wk = r.log.filter(l => l.weak[0] >= 50 && l.weak[1] >= 50).length; out.push({ k: 'weak', name: 'Boss ATK and MAG break', ok: wk >= n / 2 ? 2 : wk ? 1 : 0, text: `Both cut by at least half on ${wk} of ${n} turns, ${boss ? 'as far as this boss allows' : 'on a boss that isn\'t immune to breaks'}` }); }
   out.push({ k: 'legal', name: 'Can be played', ok: r.bad.length ? 0 : 2, text: r.bad.length ? `${r.bad.length} move${r.bad.length > 1 ? 's' : ''} won't work` : 'Every move is ready, paid for and in its limits' });
   return out;
 }

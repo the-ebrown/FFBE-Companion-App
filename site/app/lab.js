@@ -1,6 +1,6 @@
-// lab.js (Team Lab): the Turn planner, #/turns. Pick up to six units, a boss race and gear; it plays the fight turn by turn, shows what
+// lab.js (Team Lab): the Turn planner, #/turns: the plan for the Team Builder's party, boss and gear. It plays the fight turn by turn, shows what
 // each limit burst hits for and what is missing, finds a turn order by itself, and lets every move be changed by hand.
-import { G, load, store, h, put, img, fmt, toast, closeFromOutside } from './core.js';
+import { G, load, store, h, put, img, fmt, toast, ownScript } from './core.js';
 import { simulate, slotsIn, leadOf, shielded, hittersOf, partlyCounted, ELS } from './lab-sim.js';
 import { unitCats } from './stats.js';
 import { gearOf } from './lab-gearof.js';
@@ -8,8 +8,9 @@ import { isOffline } from './offline.js';
 import { gearPanel, waysTo } from './gearview.js';
 import { ownedCounts } from './copies.js';
 import { unitIndex, unitMoves, pickFor, JOB } from './lab-units.js';
-import { bestUnits, whyOf, jobsFor, KINDS, crew } from './lab-best.js';
-import { bestTeams, leadsBy, doneOn, NEEDS } from './lab-team.js';
+import { leadsBy } from './lab-team.js';
+import { planKey } from './lab-deep.js';
+import { bossOf } from './lab-boss.js';
 import { jumpBar } from './views.js';
 import { whyMoves, reasonOf, report, shore } from './lab-why.js';
 
@@ -17,7 +18,6 @@ const RACES = ['Any race', 'Beasts', 'Birds', 'Aquatics', 'Demons', 'Humans', 'M
 const GEARS = [['sig', 'Signature', 'Everything in the game but Clash of Wills gear: trust rewards, crafted, quest and shop pieces'], ['free', 'No extra pulls', 'Crafted, quest and shop pieces, and one copy of the six units\' own trust rewards'], ['best', 'Clash of Wills', 'The strongest sets, with Celestite gear'], ['team', 'From the Team Builder', 'Whatever each unit wears there']];
 const SHORT = { 'R&L': 'Rain & Lasswell', Daisy: 'Daisy', Rhus: 'Rhus', Taivas: 'Taivas', Lasswell: 'Lasswell', Fina: 'Fina' };
 const TEAMS = { six: ['R&L', 'Daisy', 'Rhus', 'Taivas', 'Lasswell', 'Fina'], core: ['R&L', 'Daisy', 'Rhus', 'Taivas', 'Lasswell'], swing: ['R&L', 'Daisy', 'Rhus', 'Lasswell', 'Fina'] };
-const TEAMN = { six: 'All six', core: 'Core five', swing: 'Fina for Taivas' };
 const qa = d => (d >= 1e15 ? `${fmt.num(Math.round(d / 1e15))} Qa` : d >= 1e14 ? `${(d / 1e15).toFixed(1)} Qa` : d > 0 ? '<0.1 Qa' : '–');
 const base = m => m.split('>')[0], clone = x => JSON.parse(JSON.stringify(x)), pct = n => `${fmt.num(Math.round(n))}%`;
 const scoped = k => `${isOffline() ? 'offline.' : ''}${k}`;
@@ -37,59 +37,60 @@ export async function turnsView(_, q) {
   const join = async i => { if (K.units[i]) return true; if (!IX?.[i] || IX[i].k) return false; const U = await unitMoves(i); if (!U) return false; U.name = nameOf(i); know(i, U, U.name); return true; };
 
   /* ---------- state: address first, then the last visit ---------- */
+  // no party in the address: the one in the Team Builder, with its event and gear
+  if (!q?.get('u')) { const t = store.get(scoped('team.last'), {}) || {}, L = store.get(scoped('team.loadout'), []) || [], ids = [...(t.u || '').split(','), t.fa === '0' ? t.fr || '' : ''].map(x => x.split('~')[0]).filter(Boolean);
+    if (ids.length) { q = new URLSearchParams({ u: ids.join(','), gear: L.some(x => Object.keys(x?.builds?.[x.b || 0]?.eq || {}).length) ? 'team' : 'sig', ...(t.race !== '' && t.race != null ? { race: t.race } : {}), ...(t.ev ? { ev: t.ev, d: t.d === '' || t.d == null ? 0 : t.d } : {}) }); } }
   const last = store.get('lab.last', {}) || {}, asked = (q?.get('u') || '').split(',').filter(Boolean), want = (asked.length ? asked : last.order || []).map(x => String(x).replace(/#2$/, ''));
-  // two parties side by side: yours, and the one "Build me a team" made. { on: 'mine' | 'built', mine, built }
-  const sides = Object.assign({ on: 'mine', mine: null, built: null }, store.get('lab.sides', {}));
-  for (const x of new Set([...want, ...[sides.mine, sides.built].flatMap(s => s?.order || []).map(x => String(x).replace(/#2$/, ''))])) if (!byUid[x]) await join(x);
-  for (const k of ['mine', 'built']) if (!sides[k]?.order?.length || !sides[k].order.every(u => K.units[u])) sides[k] = null;
+  for (const x of new Set(want)) if (!byUid[x]) await join(x);
   const skipped = asked.filter(x => !byUid[x] && !K.units[x]);
   const from = asked.map(x => byUid[x] || (K.units[x] ? x : null)).filter(Boolean).map((u, i, l) => (l.indexOf(u) < i ? `${u}#2` : u)).filter(u => K.units[u]);
-  const st = { order: [...new Set(from.length ? from : last.order?.filter(u => K.units[u]) || K.order)].slice(0, 6), lead: null, race: 0, gear: 'sig', turns: 8, burst: 3, jobs: {} };
-  st.race = Math.min(12, Math.max(0, +(q?.get('race') ?? last.race ?? 0) || 0));
+  const st = { order: [...new Set(from.length ? from : last.order?.filter(u => K.units[u]) || K.order)].slice(0, 6), lead: null, race: 0, ev: null, d: 0, gear: 'sig', turns: 8, burst: 3, jobs: {} };
+  st.ev = asked.length ? q.get('ev') : last.ev || null; st.d = +(asked.length ? q.get('d') : last.d) || 0;
+  const raceAsked = asked.length ? q.get('race') : last.race ?? null, boss = await bossOf(st.ev, st.d, raceAsked == null ? null : +raceAsked); if (!boss) st.ev = null;
+  st.race = boss ? boss.race : Math.min(12, Math.max(0, +raceAsked || 0));
+  const foe = () => (boss ? boss.sim : st.race), vs = () => (boss ? `${boss.title}${boss.label ? `, ${boss.label}` : ''}` : RACES[st.race].toLowerCase());
   st.gear = GEARS.some(g => g[0] === (q?.get('gear') ?? last.gear)) ? q?.get('gear') ?? last.gear : 'sig';
   st.turns = [3, 5, 8].includes(last.turns) ? last.turns : 8;
   st.burst = Math.min(st.turns, [2, 3, 4].includes(last.burst) ? last.burst : 3); 
   // a party that was here before keeps its leader and jobs; one that comes in new (from the Team Builder) must not get the last party's
   const same = (a, b) => !!a && !!b && a.length === b.length && a.every(u => b.includes(u)), fresh = !same(st.order, last.order);
   st.lead = !fresh && K.units[last.lead] ? last.lead : null; st.jobs = fresh ? {} : Object.fromEntries(Object.entries(last.jobs || {}).filter(([u, j]) => K.units[u] && j && JOB[j]));
-  if (fresh || !sides[sides.on]) sides.on = 'mine';
+
   const goal = () => ({ burst: st.burst, jobs: Object.fromEntries(st.order.filter(u => st.jobs[u]).map(u => [u, st.jobs[u]])) }), leads = () => leadOf(KL, lead(), st.order, catOf);
   const GEARV = 1; // goes up when the picker or its data changes, so old picks aren't used again
-  let pickN = 0, waiting = false, plan = null, gear = {}, out = null, notes = [], busy = null, undo = [], teamGear = {}, halt = null, found = null, finding = null, teams = null, building = null;
+  let pickN = 0, waiting = false, plan = null, gear = {}, out = null, notes = [], busy = null, undo = [], teamGear = {};
   // the leader you chose, else the one whose leader skill does the most for this party
   const bestLead = leadsBy(K, (l, o) => leadOf(KL, l, o, catOf)), leadIn = order => (order.includes(st.lead) ? st.lead : bestLead(order).lead), lead = () => leadIn(st.order);
   const raceKey = () => (st.race ? K.races[st.race - 1] : 'any');
-  const key = () => `${[...st.order].sort().join('+')}|${st.race}|${st.gear}|${st.turns}|b${st.burst}|${st.order.filter(u => st.jobs[u]).sort().map(u => (st.jobs[u] === 'S' ? u : `${u}:${st.jobs[u]}`)).join('+')}`;
+  const key = () => planKey(st);
   const known = () => Object.keys(TEAMS).find(k => TEAMS[k].length === st.order.length && TEAMS[k].every(u => st.order.includes(u)));
   const setOf = () => (st.gear === 'team' ? 'sig' : st.gear); // the prepared sets and turns this gear choice starts from
   const plans = () => store.get('lab.plans2', {}) || {};
   const keep = () => { const all = plans(); delete all[key()]; all[key()] = plan; const k = Object.keys(all); while (k.length > 40) delete all[k.shift()]; store.set('lab.plans2', all); };
-  const stock = () => { const k = st.burst === 3 && !st.order.some(u => st.jobs[u]) && known(), p = k && P.plans[k][setOf()][raceKey()]; if (!p) return null; const o = {}; for (let t = 1; t <= st.turns; t++) o[t] = clone(p[t]); return o; };
+  const stock = () => { const k = !boss && st.burst === 3 && !st.order.some(u => st.jobs[u]) && known(), p = k && P.plans[k][setOf()][raceKey()]; if (!p) return null; const o = {}; for (let t = 1; t <= st.turns; t++) o[t] = clone(p[t]); return o; };
   // the prepared turns were made for the burst alone: the spare slots go to protection, and repeats go out
-  const solidOf = new Map(), stockNow = () => { const p = stock(); if (!p) return null; const k = `${key()}|${lead()}|${st.order.join()}`; if (!solidOf.has(k)) solidOf.set(k, shore(K, st.order, p, gear, st.race, leads(), goal()).plan); return clone(solidOf.get(k)); };
+  const solidOf = new Map(), stockNow = () => { const p = stock(); if (!p) return null; const k = `${key()}|${lead()}|${st.order.join()}`; if (!solidOf.has(k)) solidOf.set(k, shore(K, st.order, p, gear, foe(), leads(), goal()).plan); return clone(solidOf.get(k)); };
   const blank = () => Object.fromEntries(Array.from({ length: st.turns }, (_, i) => [i + 1, Object.fromEntries(st.order.map(u => [u, 'LB']))]));
   const usable = p => p && Object.keys(p).length === st.turns && Object.values(p).every(x => st.order.every(u => x[u] === 'LB' || x[u] === 'ATK' || (Array.isArray(x[u]) && x[u].every(m => K.units[u].moves[base(m)]))));
 
-  const buildEl = h('div.lab-build'), sideEl = h('div'), partyEl = h('div'), pickEl = h('div'), setEl = h('div.lab-set'), sumEl = h('div'), goEl = h('div.lab-go'), readyEl = h('div'), turnsEl = h('div.lab-turns'), gearEl = h('div.lab-gear'), pullEl = h('div'), live = h('p.lab-live.small', { role: 'status' });
+  const partyEl = h('div'), bossEl = h('div'), setEl = h('div.lab-set'), sumEl = h('div'), goEl = h('div.lab-go'), readyEl = h('div'), turnsEl = h('div.lab-turns'), gearEl = h('div.lab-gear'), pullEl = h('div'), live = h('p.lab-live.small', { role: 'status' });
 
   // gear for a party: the Team Builder's if that was asked for, else the prepared sets, else picked now from what the others leave, and kept.
-  // held: gear the others keep, so only the newcomer (the last unit) needs a pick. -> { got, team, none } or null when stopped
-  async function gearFor(order, jobs, leader, { go, say = () => {}, held = null, plain = false }) {
+  // -> { got, team, none } or null when stopped
+  async function gearFor(order, jobs, leader, { go, say = () => {} }) {
     const g = P.gear[setOf()][raceKey()], got = {}, team = {}, none = []; let tag = '';
     for (const u of order) if (g[u] && !jobs[u]) got[u] = g[u];
-    if (st.gear === 'team' && !plain) {
+    if (st.gear === 'team') {
       const L = (store.get(scoped('team.loadout'), []) || []).filter(Boolean);
       for (const u of order) { const same = L.filter(x => x.id === K.units[u].uid), m = same[u.endsWith('#2') ? 1 : 0], x = m ? await gearOf(m, !!K.units[u].mag).catch(e => { console.error(e); return null; }) : null; if (x) { got[u] = x; team[u] = 1; } else none.push(u); }
       let n = 0; for (const c of JSON.stringify(Object.keys(team).map(u => got[u].b))) n = n * 31 + c.charCodeAt(0) | 0; tag = `|team${n}`;
     }
-    const rest = order.filter(u => !got[u]), who = order.at(-1);
+    const rest = order.filter(u => !got[u]);
     if (rest.length) {
-      const id = `${GEARV}|${setOf()}|${st.race}|${[...order].sort().map(u => u + (jobs[u] ? `:${jobs[u]}` : '')).join('+')}|${leader}${tag}`; let mine = (store.get('lab.gear', {}) || {})[id];
+      const id = `${GEARV}|${setOf()}|${boss ? `${st.ev}.${st.d}.` : ''}${st.race}|${[...order].sort().map(u => u + (jobs[u] ? `:${jobs[u]}` : '')).join('+')}|${leader}${tag}`; let mine = (store.get('lab.gear', {}) || {})[id];
       if (!mine || rest.some(u => !mine[u])) {
-        const only = held && rest.includes(who) && rest.every(u => u === who || held[u]) ? [who] : rest; if (only !== rest) for (const u of rest) if (u !== who) got[u] = held[u];
-        mine = await pickFor(K, order, only, { set: setOf(), race: st.race, leads: leadOf(KL, leader, order, catOf), jobs, worn: got, stopped: () => !go(), step: (i, n, m) => { if (go()) say(m.unit, i, n); } });
+        mine = await pickFor(K, order, rest, { set: setOf(), race: st.race, ev: boss?.fight, leads: leadOf(KL, leader, order, catOf), jobs, worn: got, stopped: () => !go(), step: (i, n, m) => { if (go()) say(m.unit, i, n); } });
         if (!go() || !mine) return null;
-        if (only !== rest) mine = { ...Object.fromEntries(rest.filter(u => u !== who).map(u => [u, held[u]])), ...mine };
         const now = store.get('lab.gear', {}) || {}; now[id] = mine; const k = Object.keys(now); while (k.length > 40) delete now[k.shift()]; store.set('lab.gear', now);
       }
       Object.assign(got, mine);
@@ -105,7 +106,7 @@ export async function turnsView(_, q) {
     gear = r.got; if (r.none.length) notes.push(`${r.none.map(u => SHORT[u]).join(', ')} ${r.none.length > 1 ? 'have' : 'has'} no gear in the Team Builder yet, so the Signature set is used. Add ${r.none.length > 1 ? 'them' : 'the unit'} there and press "Equip this party".`);
     return true;
   }
-  const run = p => simulate(K, st.order, p, gear, st.race, leads());
+  const run = p => simulate(K, st.order, p, gear, foe(), leads());
   async function refresh(replan = true) {
     stop();
     if (!st.order.length) { plan = null; out = null; draw(); return; }
@@ -115,16 +116,15 @@ export async function turnsView(_, q) {
     if (replan && !usable(plans()[key()]) && !stock()) search(false, true); // no prepared plan for this party: look for one
   }
   function save() {
-    sides[sides.on] = { ...sides[sides.on], order: st.order.slice(), jobs: { ...st.jobs }, lead: st.lead, gear: st.gear }; store.set('lab.sides', sides);
-    store.set('lab.last', { order: st.order, lead: st.lead, race: st.race, gear: st.gear, turns: st.turns, burst: st.burst, jobs: st.jobs });
-    if (/^#\/turns(\?|$)/.test(location.hash)) history.replaceState(null, '', `#/turns?${new URLSearchParams({ u: st.order.map(u => K.units[u].uid).join(','), race: st.race, gear: st.gear })}`);
+    store.set('lab.last', { order: st.order, lead: st.lead, race: boss ? raceAsked : st.race, ev: st.ev, d: st.d, gear: st.gear, turns: st.turns, burst: st.burst, jobs: st.jobs });
+    if (/^#\/turns(\?|$)/.test(location.hash)) history.replaceState(null, '', `#/turns?${new URLSearchParams({ u: st.order.map(u => K.units[u].uid).join(','), ...(boss ? (raceAsked != null ? { race: raceAsked } : {}) : { race: st.race }), gear: st.gear, ...(boss ? { ev: st.ev, d: st.d } : {}) })}`);
   }
   const change = fn => { undo.push(clone(plan)); if (undo.length > 30) undo.shift(); fn(); keep(); draw(); };
 
   /* ---------- the search ---------- */
-  function stop() { pickN++; waiting = false; if (halt) { halt(); halt = null; } finding = null; building = null; if (busy) { busy.terminate(); busy = null; } }
+  function stop() { pickN++; waiting = false; if (busy) { busy.terminate(); busy = null; } }
   function search(start, first = false) {
-    stop(); const w = busy = new Worker(new URL('./lab-worker.js', import.meta.url), { type: 'module' }), was = run(plan), T0 = st.burst, sum = o => o.tot[T0 - 1];
+    stop(); const w = busy = new Worker(ownScript('app/lab-worker.js'), { type: 'module' }), was = run(plan), T0 = st.burst, sum = o => o.tot[T0 - 1];
     live.textContent = first ? 'No prepared plan for this party yet, so one is being worked out…' : 'Searching…'; drawGo();
     const end = msg => { if (busy === w) busy = null; w.terminate(); live.textContent = msg; drawGo(); drawReady(); whyGearSoon(); };
     w.onerror = () => end('The search could not run in this browser.');
@@ -139,98 +139,7 @@ export async function turnsView(_, q) {
       end(`Plan found: ${qa(sum(now))} on turn ${T0}${!first && d != null && !was.bad.length ? ` (${d >= 0 ? '+' : ''}${d}% against the one before)` : ''}.`);
       change(() => { plan = r.plan; });
     };
-    w.postMessage({ K: { units: Object.fromEntries(st.order.map(u => [u, K.units[u]])), races: K.races, tap: K.tap }, order: st.order, gear, race: st.race, lead: leads(), was: first ? null : plan, o: { goal: goal(), turns: st.turns, ms: start ? 10000 : 18000, shore: true, seed: Math.floor(Math.random() * 1e9), start: start ? plan : null } });
-  }
-
-  /* ---------- the free place: who fits this party best ---------- */
-  const sigNow = () => `${st.race}|${st.gear}|${st.turns}|${st.burst}`;
-  async function findUnit(kind) {
-    const back = { order: st.order.slice(), jobs: { ...st.jobs }, lead: lead(), plan: clone(plan) }, was = st.order[5] || null, sig = sigNow();
-    stop(); found = null; const me = ++pickN, go = () => me === pickN; finding = { p: 0, t: 'Getting every unit\'s moves' }; draw();
-    const say = (p, t) => { if (go()) { finding = { p, t }; drawPick(); } };
-    try {
-      // the sixth goes; if a second copy stays behind, it becomes the first
-      let five = st.order.slice(0, 5); const alone = five.find(u => u.endsWith('#2') && !five.includes(u.slice(0, -2))), ren = u => (u === alone ? u.slice(0, -2) : u); five = five.map(ren);
-      const jobs = Object.fromEntries(st.order.slice(0, 5).filter(u => st.jobs[u]).map(u => [ren(u), st.jobs[u]])), start = alone ? null : plan;
-      const [fit] = await Promise.all([load('data/lab/units-gear.json').catch(() => ({})), Promise.all(Object.keys(IX).filter(i => !IX[i].k).map(join))]);
-      const own = await gearFor(five, jobs, leadIn(five), { go, say: u => say(0, `Choosing gear for ${SHORT[u]}`) }); if (!own || !go()) { if (go()) throw new Error('no gear'); return; }
-      const row = u => IX[K.units[u].uid] || {}, all = [...K.order, ...Object.keys(IX).filter(i => !IX[i].k && K.units[i])].flatMap(u => (!five.includes(u) ? [u] : five.includes(`${u}#2`) ? [] : [`${u}#2`]));
-      const cands = all.flatMap(u => jobsFor(K.units[u], row(u), kind).map(job => ({ u, job }))), boost = (o, l) => { const by = leadOf(KL, l, o, catOf); return { lead: l, by, n: Object.values(by).reduce((a, b) => a + b, 0) }; };
-      // whoever's leader skill reaches the most leads, with and without the newcomer, so nobody wins only by fixing a poor leader
-      const leads = order => { const a = boost(order, leadIn(order)); for (const u of order) if (K.units[u].lead.length) { const b = boost(order, u); if (b.n > a.n) return { ...bestLead(order) }; } return a; };
-      const r = await bestUnits({ K, five, jobs, kind, cands, gear5: own.got, quick: u => { const b = u.replace(/#2$/, ''); return own.got[b] || P.gear.sig[raceKey()][b] || fit[b]; }, leads, race: st.race, turns: st.turns, burst: st.burst, start, keep: was && ren(was), step: say, hold: f => { halt = f; },
-        gearFor: async (o, js, l, held) => { const x = await gearFor(o, js, l, { go, held }); return x && o.every(u => x.got[u]) ? x.got : null; } });
-      if (!r || !go()) return; halt = null; finding = null;
-      if (!r.list.length) { drawPick(); toast('No unit fits that job here'); return; }
-      found = { five, kind, sig, back, was, base: r.base, list: r.list }; useFound(r.list[0]);
-    } catch (e) { console.error(e); if (go()) { stop(); draw(); toast('The search for a unit stopped. Try again.'); } }
-  }
-  function useFound(x) { st.order = x.order.slice(); st.jobs = { ...x.jobs }; st.lead = x.lead; plan = clone(x.plan); keep(); refresh(); }
-  function drawPick() {
-    if (!IX || !st.order.length) { put(pickEl); return; }
-    if (finding) { put(pickEl, h('div.lab-find', h('div.lab-go', h('button.btn.sm', { type: 'button', onclick() { stop(); draw(); if (!usable(plan)) refresh(); } }, 'Stop'), h('span.lab-live.small', { role: 'status' }, `${finding.t}… ${Math.round(finding.p * 100)}%`)), h('progress', { max: 1, value: finding.p, 'aria-label': 'Search for a unit' }))); return; }
-    const n = st.order.length, F = found && found.sig === sigNow() && found.five.every((u, i) => st.order[i] === u) && (n === found.five.length || found.list.some(x => x.u === st.order.at(-1))) ? found : null;
-    put(pickEl, h('div.lab-f', { role: 'group', 'aria-label': 'Pick a unit for me' }, h('b.lab-l', n > 5 ? 'Find a better sixth unit' : n === 5 ? 'Pick the sixth unit for me' : 'Pick the next unit for me'), h('div.lab-c', KINDS.map(([k, t, title]) => h('button.chip', { type: 'button', title, disabled: !plan || waiting || null, 'aria-pressed': String(F?.kind === k), onclick: () => findUnit(k) }, t)))),
-      F ? h('div.lab-find', h('p.small', `${F.kind === '' || F.kind === 'A' ? `In order of the turn ${st.burst} burst` : 'In order of burst, later turns and how well the job is done'}, tried with gear and turns. Without a ${F.five.length === 5 ? 'sixth' : 'new'} unit the burst is ${qa(F.base.tot[st.burst - 1])}.`), h('ol.lab-pull', F.list.map(x => { const on = st.order.at(-1) === x.u && n > F.five.length, d = x.tot[st.burst - 1], b0 = F.base.tot[st.burst - 1];
-        return h('li', { 'data-on': on ? '1' : null }, h('div.lab-ph', img(icon(x.u), '', { w: 42, h: 28, cls: 'uic' }), h('span', h('b', SHORT[x.u]), h('span.dim', ` · ${JOB[x.job]}${x.u === F.was ? ' · had this place before' : ''}`)), h('b.lab-pg', `${qa(d)}${b0 ? ` (${d >= b0 ? '+' : '−'}${Math.abs(Math.round((d / b0 - 1) * 100))}%)` : ''}`)),
-          h('ul', whyOf(x, F.base, F.five, st.burst, qa).map(t => h('li', t)), x.lead === x.u ? h('li', 'Leads the party: its leader skill reaches more of these units') : x.lead !== F.back.lead ? h('li', `Led by ${SHORT[x.lead]}`) : null, h('li.dim', `All ${x.log.length} turns: ${qa(x.tot.reduce((a, b) => a + b, 0))}`), weakLine(x)), on ? h('span.pill', { 'data-tone': 'gold' }, 'In the party') : h('button.btn.xs', { type: 'button', onclick: () => useFound(x) }, 'Use this one')); })),
-        h('button.btn.sm.ghost', { type: 'button', onclick() { const b = F.back; found = null; st.order = b.order; st.jobs = b.jobs; st.lead = b.lead; plan = b.plan; keep(); refresh(); } }, 'Put my party back')) : null);
-  }
-
-  /* ---------- a whole party, from every unit ---------- */
-  const ask = Object.assign({ size: 6, need: ['T', 'W', 'H'] }, store.get('lab.build2', {})); ask.size = ask.size === 5 ? 5 : 6; ask.need = NEEDS.map(n => n[0]).filter(k => ask.need?.includes(k));
-  const teamSig = () => `${st.race}|${setOf()}|${st.turns}|${st.burst}|${ask.size}|${ask.need.join()}`;
-  // the party that was built is kept beside yours; nothing here changes the one you have
-  const sideSig = () => `${st.race}|${st.turns}|${st.burst}`;
-  async function buildTeam() {
-    const from = sides.mine && sides.on === 'built' ? sides.mine : { order: st.order, jobs: st.jobs }, start = sides.on === 'mine' && plan ? clone(plan) : null, sig = teamSig(), at = sideSig(), set = setOf();
-    stop(); teams = null; const me = ++pickN, go = () => me === pickN, say = (p, t) => { if (go()) { building = { p, t }; drawBuild(); } };
-    say(0, 'Getting every unit\'s moves'); draw();
-    try {
-      const fit = await load('data/lab/units-gear.json').catch(() => ({})); await Promise.all(Object.keys(IX).filter(i => !IX[i].k).map(join)); if (!go()) return;
-      const units = [...K.order, ...Object.keys(IX).filter(i => !IX[i].k && K.units[i])], mine = from.order.map(u => u.replace(/#2$/, ''));
-      // every unit is searched in the same kind of gear (Signature, any race); the last few parties get the gear that was asked for
-      const r = await bestTeams({ K, units, quick: u => P.gear.sig.any[u] || fit[u], size: ask.size, need: ask.need, mine, ...(start && !from.order.some(u => u.endsWith('#2')) ? { minePlan: start, mineJobs: { ...from.jobs } } : {}), leads: bestLead, pool: crew(), race: st.race, turns: st.turns, burst: st.burst, step: say, hold: f => { halt = f; },
-        gearFor: async (o, js, l) => { const x = await gearFor(o, js, l, { go, plain: true }); return x && o.every(u => x.got[u]) ? x.got : null; } });
-      if (!r || !go()) return; halt = null; building = null;
-      if (!r.list.length) { refresh(); toast('No party came out of the search. Try again.'); return; }
-      teams = { sig, set, ...r }; setBuilt(r.list.find(x => !x.mine) || r.list[0], at); if (sides.on === 'built') load1('built'); else refresh();
-      toast('A team is ready. Switch to it under Party.');
-    } catch (e) { console.error(e); if (go()) { stop(); refresh(); toast('The search for a team stopped. Try again.'); } }
-  }
-  // puts a party from the list on the "built" side, with its turns
-  function setBuilt(x, at = sideSig()) {
-    sides.built = { order: x.order.slice(), jobs: { ...x.jobs }, lead: x.lead, gear: teams.set, d: x.tot[st.burst - 1], at }; store.set('lab.sides', sides);
-    const was = { ...st }; Object.assign(st, { order: sides.built.order, jobs: sides.built.jobs, gear: teams.set }); const k = key(); Object.assign(st, was);
-    const all = plans(); delete all[k]; all[k] = clone(x.plan); store.set('lab.plans2', all);
-  }
-  function load1(on) { const s = sides[on]; if (!s) return; found = null; sides.on = on; st.order = s.order.slice(); st.jobs = { ...s.jobs }; st.lead = s.lead; st.gear = s.gear; refresh(); }
-  const showSide = on => { if (on === sides.on) return; if (plan && st.order.length) keep(); save(); load1(on); };
-  function drawSides() {
-    if (!sides.built || !sides.mine) { put(sideEl); return; }
-    if (out && st.order.length) Object.assign(sides[sides.on], { d: out.tot[st.burst - 1], at: sideSig() });
-    const one = (k, t) => { const s = sides[k], on = sides.on === k; return h('button.lab-side', { type: 'button', 'aria-pressed': String(on), disabled: !!building || !!finding || waiting || null, onclick: () => showSide(k) }, h('span.lab-sh', h('b', t), h('span.lab-pg', s.at === sideSig() && s.d ? qa(s.d) : '')), h('span.lab-si', s.order.map(u => h('span', { title: SHORT[u] }, img(icon(u), SHORT[u], { w: 42, h: 28, cls: 'uic' })))), h('span.dim.small', on ? 'Shown below' : 'Tap to show')); };
-    put(sideEl, h('div.lab-sides', { role: 'group', 'aria-label': 'Which party to show' }, one('mine', 'My party'), one('built', 'Built for me')),
-      sides.on === 'built' ? h('button.btn.sm.ghost', { type: 'button', disabled: waiting || null, onclick() { const was = clone(sides); save(); sides.mine = clone(sides.built); sides.on = 'mine'; store.set('lab.sides', sides); draw(); undoMine(was); } }, 'Make this my party') : null);
-  }
-  function undoMine(was) { toast('This is your party now'); put(sideEl, ...sideEl.childNodes, h('button.btn.sm.ghost', { type: 'button', onclick() { Object.assign(sides, was); load1('built'); } }, 'Undo')); }
-  const weakLine = x => { const R = report(K, x.order, x.plan, x.gear, st.race, x.by, { burst: st.burst, jobs: x.jobs }), l = R.filter(r => !r.ok).map(r => r.name.toLowerCase()); return h(l.length ? 'li.lab-wk' : 'li.lab-ok', l.length ? `Weak: ${l.join(', ')}` : '✓ No weak spots'); };
-  // folded away unless it is wanted: a party usually comes from the Team Builder. Stays as it was left.
-  const buildNote = h('span.dim.small'), buildBox = h('details.lab-bd', { open: store.get('lab.buildOpen', false) || null, ontoggle() { store.set('lab.buildOpen', buildBox.open); } }, h('summary', h('b', 'Find the best team for me'), ' ', buildNote), buildEl);
-  function drawBuild() {
-    buildNote.textContent = building ? `Searching… ${Math.round(building.p * 100)}%` : teams ? 'Done: open for the list' : 'Optional: searches every unit for you';
-    if (!IX) { put(buildEl); return; }
-    if (building) { put(buildEl, h('div.lab-find', h('div.lab-go', h('button.btn.sm', { type: 'button', onclick() { stop(); refresh(); } }, 'Stop'), h('span.lab-live.small', { role: 'status' }, `${building.t}… ${Math.round(building.p * 100)}%`)), h('progress', { max: 1, value: building.p, 'aria-label': 'Search for a team' }))); return; }
-    const set = () => { store.set('lab.build2', ask); drawBuild(); }, F = teams && teams.sig === teamSig() ? teams : null, chosen = sides.built && [...sides.built.order].sort().join(), T0 = st.burst, old = F?.list.find(x => x.mine);
-    put(buildEl, h('p.small', 'Searches every Neo Vision+ unit, owned or not, for the party with the strongest burst that also does the jobs picked here. It uses the boss race, gear and turns chosen below, and takes six to ten minutes. Your own party stays as it is.'),
-      chips('Party size', [[5, '5 units'], [6, '5 + 1', 'The sixth is a friend\'s, or your own where the event allows it']], ask.size, v => { ask.size = v; set(); }),
-      h('div.lab-f', { role: 'group', 'aria-label': 'Must have' }, h('b.lab-l', 'Must have'), h('div.lab-c', NEEDS.map(([k, t, title]) => h('button.chip', { type: 'button', title, 'aria-pressed': String(ask.need.includes(k)), onclick() { ask.need = NEEDS.map(n => n[0]).filter(x => (x === k ? !ask.need.includes(k) : ask.need.includes(x))); set(); } }, t)))),
-      h('div.lab-go', h('button.btn.gold', { type: 'button', disabled: waiting || null, onclick: buildTeam }, 'Build me the best team')),
-      F ? h('div.lab-find', h('p.small', `The best of ${fmt.num(F.tried)} tries. A search this size can miss a better party, so close results are a tie.`), h('ol.lab-pull', F.list.map(x => { const on = !x.mine && [...x.order].sort().join() === chosen, d = x.tot[T0 - 1], o0 = old && !x.mine ? old.tot[T0 - 1] : 0, D = doneOn(x.log), n = x.log.length;
-        return h('li', { 'data-on': on ? '1' : null }, h('div.lab-ph', h('span', h('b', x.mine ? 'My party' : `Led by ${SHORT[x.lead]}`)), h('b.lab-pg', `${qa(d)}${o0 ? ` (${d >= o0 ? '+' : '−'}${Math.abs(Math.round((d / o0 - 1) * 100))}%)` : ''}`)),
-          h('ul', x.order.map(u => h('li', img(icon(u), '', { w: 32, h: 22, cls: 'uic' }), ` ${SHORT[u]} `, h('span.dim', x.jobs[u] ? 'supports' : `${Math.round((x.log[T0 - 1].hits[u]?.d || 0) / (d || 1) * 100)}% of the burst`))),
-            h('li.dim', `All ${n} turns: ${qa(x.tot.reduce((a, b) => a + b, 0))}. Physical cover on ${D.T}, magic cover on ${D.W}, healing on ${D.H} of ${n} turns.`), weakLine(x)),
-          x.mine ? null : on && sides.on === 'built' ? h('span.pill', { 'data-tone': 'gold' }, 'Shown below') : h('button.btn.xs', { type: 'button', onclick() { if (sides.on === 'mine') { if (plan && st.order.length) keep(); save(); } setBuilt(x); load1('built'); } }, 'Show this party')); }))) : null);
+    w.postMessage({ K: { units: Object.fromEntries(st.order.map(u => [u, K.units[u]])), races: K.races, tap: K.tap }, order: st.order, gear, race: foe(), lead: leads(), was: first ? null : plan, o: { goal: goal(), turns: st.turns, ms: start ? 10000 : 18000, shore: true, seed: Math.floor(Math.random() * 1e9), start: start ? plan : null } });
   }
 
   /* ---------- drawing ---------- */
@@ -243,20 +152,21 @@ export async function turnsView(_, q) {
       h('div.lab-ub', h('button.btn.xs.ghost', { type: 'button', disabled: !i || null, 'aria-label': `${SHORT[u]} acts earlier`, onclick: () => move(i, -1) }, '◀'),
         K.units[u].lead.length ? h('button.btn.xs.ghost', { type: 'button', 'aria-pressed': String(u === lead()), title: 'Party leader. The numbers: how many of this party get the boost', onclick() { st.lead = u; save(); draw(); } }, `${u === lead() ? '★ Leader' : 'Lead'} (${covers(u)}/${st.order.length})`) : null,
         h('button.btn.xs.ghost', { type: 'button', disabled: i === st.order.length - 1 || null, 'aria-label': `${SHORT[u]} acts later`, onclick: () => move(i, 1) }, '▶'),
-        h('select.lab-job', { 'aria-label': `What ${SHORT[u]} does`, title: 'An attacker has to join the burst. The others need not, and wear gear for their job.', onchange(e) { if (e.target.value) st.jobs[u] = e.target.value; else delete st.jobs[u]; refresh(); } }, Object.entries(JOB).map(([v, t]) => h('option', { value: v, selected: (st.jobs[u] || '') === v || null }, t))),
-        h('button.btn.xs.ghost', { type: 'button', class: 'lab-x', 'aria-label': `Take ${SHORT[u]} out`, onclick() { st.order.splice(i, 1); if (!u.endsWith('#2')) st.order = st.order.map(w => (w === `${u}#2` ? u : w)); refresh(); } }, '✕')),
+        h('select.lab-job', { 'aria-label': `What ${SHORT[u]} does`, title: 'An attacker has to join the burst. The others need not, and wear gear for their job.', onchange(e) { if (e.target.value) st.jobs[u] = e.target.value; else delete st.jobs[u]; refresh(); } }, Object.entries(JOB).map(([v, t]) => h('option', { value: v, selected: (st.jobs[u] || '') === v || null }, t)))),
       h('p.lab-ld', { 'data-on': got[u] ? '1' : '0', title: got[u] ? `${SHORT[lead()]}'s leader skill covers a group this unit is in` : `This unit is in none of the groups ${SHORT[lead()]}'s leader skill names` }, K.units[lead()].lead.length ? (got[u] ? `✓ Leader boost: ATK and MAG +${fmt.num(got[u])}%` : '✕ No leader boost') : '✕ The leader has no leader skill')))),
-      h('div.lab-c', (st.order.length < 6 ? K.order.filter(u => !st.order.includes(u)) : []).map(u => h('button.chip', { type: 'button', onclick() { st.order.push(u); refresh(); } }, img(icon(u), '', { w: 20, h: 20 }), `+ ${SHORT[u]}`)),
-        IX && st.order.length < 6 ? h('button.chip.lab-any', { type: 'button', onclick: addAny }, '+ Another unit…') : null,
-        st.order.length < 6 ? st.order.filter(u => !u.endsWith('#2') && !st.order.includes(`${u}#2`)).map(u => h('button.chip', { type: 'button', title: 'A second copy: it chains with the first', onclick() { st.order.push(`${u}#2`); refresh(); } }, img(icon(u), '', { w: 20, h: 20 }), `+ 2nd ${SHORT[u]}`)) : null,
-        Object.keys(TEAMS).filter(k => k !== known()).map(k => h('button.chip.morechip', { type: 'button', onclick() { st.order = TEAMS[k].slice(); refresh(); } }, TEAMN[k]))),
+      h('div.lab-go', h('button.btn.sm', { type: 'button', onclick: toTeam }, 'Change units, gear or boss in the Team Builder'), store.get(scoped(KEEP), null) ? h('button.btn.sm.ghost', { type: 'button', onclick: backTeam }, 'Bring back my earlier team') : null),
       h('p.fine', 'Units act from left to right, so put a unit that buffs before the ones it helps. The sixth is a friend\'s unit, or your own where the event allows it.'));
     const miss = st.order.filter(u => !got[u]), top = st.order.filter(u => !u.endsWith('#2')).map(u => [u, covers(u)]).sort((a, b) => b[1] - a[1])[0];
     if (miss.length) partyEl.append(h('p.lab-warn', `${miss.map(u => SHORT[u]).join(', ')} ${miss.length > 1 ? 'get' : 'gets'} no leader boost.`, top?.[1] > st.order.length - miss.length ? ` ${SHORT[top[0]]} as leader covers ${top[1]} of ${st.order.length}.` : top?.[1] ? '' : ' Nobody here has a leader skill that fits. That costs +2000% ATK and MAG.'));
   }
   function drawSet() {
-    put(setEl, chips('Boss race', RACES.map((r, i) => [i, r]), st.race, v => { st.race = v; refresh(); }), chips('Gear', GEARS, st.gear, v => { st.gear = v; refresh(); }), chips('Turns', [[3, '3'], [5, '5'], [8, '8']], st.turns, v => { st.turns = v; st.burst = Math.min(st.burst, v); refresh(); }), chips('First full burst', [2, 3, 4].filter(t => t <= st.turns).map(t => [t, `Turn ${t}`]), st.burst, v => { st.burst = v; refresh(); }),
+    put(setEl, chips('Turns', [[3, '3'], [5, '5'], [8, '8']], st.turns, v => { st.turns = v; st.burst = Math.min(st.burst, v); refresh(); }), chips('First full burst', [2, 3, 4].filter(t => t <= st.turns).map(t => [t, `Turn ${t}`]), st.burst, v => { st.burst = v; refresh(); }),
       notes.map(n => h('p.lab-warn', n)));
+  }
+  // the fight this is for, and what its data warns about
+  function drawBoss() {
+    put(bossEl, h('p', h('b', boss ? 'Against ' : 'For any fight'), boss ? vs() : st.race ? `, with gear for ${RACES[st.race].toLowerCase()}. Pick an event in the Team Builder to plan for its boss.` : '. Pick an event in the Team Builder to plan for its boss.'),
+      boss ? h('p.dim.small', `${boss.names.join(', ')}${boss.hp ? ` · ${fmt.num(boss.hp)} HP` : ''}`) : null, boss?.watch.length ? h('ul.lab-watch', boss.watch.map(t => h('li', t))) : null);
   }
   function drawGo() {
     if (waiting) { put(goEl, live); return; }
@@ -284,7 +194,7 @@ export async function turnsView(_, q) {
       say('Imperil', x => x.res < 200 && x.els.length, 'the boss is below −200% resistance'); say('Element', x => !x.els.length, 'no element, so imperils and element boosts do nothing'); say('Weapon debuff', x => !x.imp, 'none on their weapon'); say('Chain', x => x.chain < x.cap * .9, 'the chain ends before their cap'); say('Leader', x => !x.lead, 'no leader boost'); }
     if (!later.length && st.turns > T0 + 1) weak.push(['Next burst', 'no second turn with every attacker']);
     if (busy && !all) weak.length = 0;
-    put(sumEl, h('div.lab-sum', h('div', h('span.lab-big', qa(B.d)), h('span.dim', ` in the turn ${T0} burst, against ${RACES[st.race].toLowerCase()}`)),
+    put(sumEl, h('div.lab-sum', h('div', h('span.lab-big', qa(B.d)), h('span.dim', ` in the turn ${T0} burst, against ${vs()}`)),
         h('p.lab-next', later.length ? `Next full burst${later.length > 1 ? 's' : ''}: ${later.map(l => `turn ${l.t} (${qa(l.d)})`).join(', ')}. ` : '', `All ${st.turns} turns: ${qa(all)}.`),
         h('div.lab-bars', { role: 'img', 'aria-label': `Damage by turn: ${out.tot.map((d, i) => `turn ${i + 1} ${qa(d)}`).join(', ')}` }, out.tot.map((d, i) => h('a.lab-bar', { href: `#t${i + 1}`, 'data-k': roleOf(i + 1)[0], onclick(e) { e.preventDefault(); document.getElementById(`lab-t${i + 1}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, h('span.lab-bv', d ? fmt.num(Math.round(d / 1e15)) : '–'), h('span.lab-bb', { style: { height: `${Math.max(2, d / top * 84)}px` } }), h('span', `T${i + 1}`), h('span.lab-bk', roleOf(i + 1)[0])))),
         hit.length ? h('div', h('b', `What is up on turn ${T0}`), h('ul.lab-up', [['Leader boost', `${hit.filter(([, x]) => x.lead).length} of ${hit.length} units`], ['ATK/MAG buff', span(x => x.buff)], ['LB damage buff', span(x => x.lb)], ['Boss resistance', `−${span(x => x.res)}`], ['Element boost', span(x => x.amp)], ['Weapon debuff', span(x => x.imp)], ['Killer', span(x => x.kill, 'x')], ['Chain', span(x => x.chain, 'x')], ['Damage taken', `−${Math.round(shielded(B) * 100)}%`]].map(([a, b]) => h('li', h('span.dim', a), h('b', b))))) : null,
@@ -294,14 +204,14 @@ export async function turnsView(_, q) {
   }
   // strengths and weaknesses, and how much of the plan is filler
   const MARK = [['✕', 'Weak'], ['△', 'Partly'], ['✓', 'Good']];
-  let whyFor = null; const whyNow = () => { const k = JSON.stringify([plan, st.order, st.race, st.lead, st.jobs, st.burst]); if (whyFor?.k !== k || whyFor.g !== gear) whyFor = { k, g: gear, W: whyMoves(K, st.order, plan, gear, st.race, leads(), goal()) }; return whyFor.W; };
+  let whyFor = null; const whyNow = () => { const k = JSON.stringify([plan, st.order, st.race, st.lead, st.jobs, st.burst]); if (whyFor?.k !== k || whyFor.g !== gear) whyFor = { k, g: gear, W: whyMoves(K, st.order, plan, gear, foe(), leads(), goal()) }; return whyFor.W; };
   function drawReady() {
     if (!out || (busy && !out.tot.some(Boolean))) { put(readyEl); return; }
-    const R = report(K, st.order, plan, gear, st.race, leads(), goal()), W = Object.values(whyNow()), idle = W.filter(x => x.use === 'backup').length, bad = R.filter(x => !x.ok).length, part = R.filter(x => x.ok === 1).length;
+    const R = report(K, st.order, plan, gear, foe(), leads(), goal(), boss), W = Object.values(whyNow()), idle = W.filter(x => x.use === 'backup').length, bad = R.filter(x => !x.ok).length, part = R.filter(x => x.ok === 1).length;
     put(readyEl, h('p.lab-verdict', { 'data-ok': bad ? '0' : part ? '1' : '2' }, bad ? `${bad} weak spot${bad > 1 ? 's' : ''}: ${R.filter(x => !x.ok).map(x => x.name.toLowerCase()).join(', ')}` : part ? `No weak spots. Could be better: ${R.filter(x => x.ok === 1).map(x => x.name.toLowerCase()).join(', ')}` : 'No weak spots in anything the planner checks'),
       h('ul.lab-ready', R.map(x => h('li', { 'data-ok': String(x.ok) }, h('span.lab-mk', { title: MARK[x.ok][1], 'aria-label': MARK[x.ok][1] }, MARK[x.ok][0]), h('span', h('b', x.name), h('span.dim', x.text))))),
-      h('p.fine', '"Good" for hits means at least 70% less damage on every turn, "partly" at least 50% on most. The planner does not play the boss: check its element, status attacks, immunities and fixed-damage moves yourself.'),
-      idle > 2 ? h('div.lab-go', h('button.btn.sm', { type: 'button', disabled: !!busy || null, onclick: () => change(() => { plan = shore(K, st.order, plan, gear, st.race, leads(), goal()).plan; }) }, 'Use spare moves for protection'), h('span.small.dim', `${idle} moves repeat something that is already up. The burst stays the same.`)) : null);
+      h('p.fine', '"Good" for hits means at least 70% less damage on every turn, "partly" at least 50% on most. The planner does not play the boss\'s turns.'),
+      idle > 2 ? h('div.lab-go', h('button.btn.sm', { type: 'button', disabled: !!busy || null, onclick: () => change(() => { plan = shore(K, st.order, plan, gear, foe(), leads(), goal()).plan; }) }, 'Use spare moves for protection'), h('span.small.dim', `${idle} moves repeat something that is already up. The burst stays the same.`)) : null);
   }
   const elName = e => (e.length ? e.map(i => ELS[i]).join(' + ') : 'none');
   function drawTurns() {
@@ -323,13 +233,14 @@ export async function turnsView(_, q) {
   const BUILD = 'Turn planner', KEEP = 'lab.teamBefore', SLOT = { 1: 'Right hand', 2: 'Left hand', 3: 'Head', 4: 'Body', 5: 'Accessory', 6: 'Accessory' };
   const buildOf = u => { const g = gear[u]; return teamGear[u] && st.gear === 'team' ? g.b : { n: BUILD, job: st.jobs[u] || (K.units[u].mag ? 'M' : 'P'), eq: { ...g.b.eq }, mat: g.b.mat.slice(), ...(g.b.vc ? { vc: g.b.vc } : {}), ...(g.b.es ? { es: clone(g.b.es) } : {}) }; };
   function toTeam() {
-    const now = store.get(scoped('team.loadout'), []) || [], last = store.get(scoped('team.last'), {}) || {};
+    const now = store.get(scoped('team.loadout'), []) || [], last = store.get(scoped('team.last'), {}) || {}, there = [...(last.u || '').split(','), last.fa === '0' ? last.fr || '' : ''].map(x => x.split('~')[0]).filter(Boolean);
+    if (same(there, st.order.map(u => String(K.units[u].uid)))) { location.hash = '#/team'; return; } // it is the party that is open there
     if (last.u && !now.some(x => x?.builds?.[x.b || 0]?.n === BUILD)) store.set(scoped(KEEP), { last, loadout: now }); // the team that was there, for "Bring back"
     const one = u => { const old = st.gear === 'team' && teamGear[u] ? now.find(x => x?.id === K.units[u].uid) : null; return old ? clone(old) : { id: K.units[u].uid, cp: { f: 'NV+', lv: 130, ex: 3, full: 1 }, builds: [buildOf(u)], b: 0 }; };
     // the Team Builder has five places; a sixth unit goes in the friend's
     const five = st.order.slice(0, 5), six = st.order[5], L = Array.from({ length: 6 }, (_, i) => (i < 5 ? (five[i] ? one(five[i]) : null) : six ? one(six) : null)), lead5 = five.indexOf(lead());
     store.set(scoped('team.loadout'), L);
-    location.hash = `#/team?${new URLSearchParams({ u: five.map(u => `${K.units[u].uid}~NV3`).join(','), ...(six ? { fr: `${K.units[six].uid}~NV3`, fa: '0' } : { ff: '0' }), goal: 'damage', race: st.race, gear: { best: 'cow', free: 'free' }[st.gear] || 'all', ...(last.pool ? { pool: last.pool } : {}), ...(lead5 >= 0 ? { ld: lead5 } : {}) })}`;
+    location.hash = `#/team?${new URLSearchParams({ u: five.map(u => `${K.units[u].uid}~NV3`).join(','), ...(six ? { fr: `${K.units[six].uid}~NV3`, fa: '0' } : { ff: '0' }), goal: 'damage', ...(boss ? (raceAsked != null ? { race: raceAsked } : {}) : { race: st.race }), ...(st.ev ? { ev: st.ev, d: st.d } : {}), gear: { best: 'cow', free: 'free' }[st.gear] || 'all', ...(last.pool ? { pool: last.pool } : {}), ...(lead5 >= 0 ? { ld: lead5 } : {}) })}`;
   }
   function backTeam() {
     const k = store.get(scoped(KEEP), null); if (!k) return;
@@ -338,19 +249,6 @@ export async function turnsView(_, q) {
   }
   // every piece of the party once: { k, id, n: how many, who: [units] }
   const pieces = () => { const all = new Map(); for (const u of st.order) { const b = gear[u].b || {}; for (const [k, id] of [...Object.keys(b.eq || {}).sort().map(s => ['e', b.eq[s]]), ...(b.mat || []).filter(Boolean).map(m => ['m', m]), ...(b.vc ? [['v', b.vc]] : []), ...(b.es?.id ? [['s', b.es.id]] : [])]) { const x = all.get(k + id) || { k, id: String(id), n: 0, who: [] }; x.n++; if (!x.who.includes(u)) x.who.push(u); all.set(k + id, x); } } return [...all.values()]; };
-  /* ---------- any other Neo Vision+ unit ---------- */
-  function addAny() {
-    const F = [['', 'All'], ['P', 'Physical'], ['M', 'Magic'], ['c', 'Can cover'], ['h', 'Can heal'], ['p', 'Buffs the party']]; let f = '';
-    const box = h('input.lab-q', { type: 'search', placeholder: 'Unit name', 'aria-label': 'Unit name', oninput: () => show() }), res = h('ul.lab-pick'), chipsEl = h('div.lab-c'), plain = s => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
-    const dlg = h('dialog.lab-dlg', h('header', h('h2', 'Add a unit'), h('button.btn.sm', { type: 'button', onclick: () => dlg.close() }, 'Done')), box, chipsEl, res);
-    const all = Object.keys(IX).filter(i => !IX[i].k).sort((a, b) => IX[b].m - IX[a].m || nameOf(a).localeCompare(nameOf(b)));
-    function show() {
-      const q = plain(box.value), l = all.filter(i => !st.order.includes(i) && (!q || plain(nameOf(i)).includes(q)) && (!f || (f === 'P' || f === 'M' ? IX[i].b === f : IX[i][f])));
-      put(chipsEl, F.map(([v, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(v === f), onclick() { f = v; show(); } }, t)));
-      put(res, l.length ? l.map(i => { const x = IX[i]; return h('li', h('button.lab-add', { type: 'button', async onclick() { dlg.close(); if (st.order.length < 6 && await join(i)) { st.order.push(i); refresh(); } else toast('That unit could not be added'); } }, img(ui.rows[i]?.[ui.fields.indexOf('icon')], '', { w: 42, h: 28, cls: 'uic' }), h('span', h('b', nameOf(i)), h('span.lab-mp', [x.b ? (x.b === 'E' ? 'Esper limit burst, damage not counted' : `${x.b === 'M' ? 'Magic' : 'Physical'} limit burst, ${fmt.num(x.m)}x`) : 'Limit burst damage not counted', x.c ? 'can cover' : null, x.h ? 'can heal' : null, x.p ? 'buffs the party' : null, x.s ? 'chains alone' : null].filter(Boolean).join(' · '))))); }) : h('li.dim', 'No unit matches.'));
-    }
-    show(); document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); dlg.showModal();
-  }
   async function rowsOf() { const [items, vcs, es] = await Promise.all(['items', 'visioncards', 'espers'].map(f => load(`data/${f}.json`))); return (k, id) => (k === 'v' ? vcs.rows[id] : k === 's' ? es.rows[id] : items.rows[k + id])?.[0] || `No. ${id}`; }
   async function copyText() {
     const name = await rowsOf(), out1 = [`${st.order.map(u => SHORT[u]).join(', ')} · leader ${SHORT[lead()]} · ${RACES[st.race]} · ${GEARS.find(g => g[0] === st.gear)[1]} gear`, ''];
@@ -381,7 +279,7 @@ export async function turnsView(_, q) {
     const el = await gearPanel(list, { plain: true, stats: async () => null }), name = await rowsOf(); if (me !== gearN) return;
     [...el.querySelectorAll('article.gp')].forEach((a, i) => { const u = st.order[i], g = gear[u]; a.querySelector('.gp-ht').append(h('span.dim.small', st.jobs[u] && g.st ? `HP ${fmt.num(g.st[0])} · DEF ${fmt.num(g.st[1])} · SPR ${fmt.num(g.st[2])} · ${fmt.num(g.mpmax)} MP` : `${K.units[u].mag ? 'MAG' : 'ATK'} ${fmt.num(g.e[0])} · LB damage ${Math.min(300, g.e[1])}% · chain cap ${g.e[3]}x · ${fmt.num(g.mpmax)} MP`)); for (const t of g.x || []) a.append(h('span.fine', t)); if (st.gear === 'team' && !teamGear[u]) a.append(h('span.fine', 'Signature set, because the Team Builder has none')); });
     const own = ownedCounts(), many = pieces().filter(p => p.n > 1 && p.id !== '1500000277'), have = p => (own ? (p.k === 's' ? +own.es.has(p.id) : own[p.k].get(p.id) || 0) : null);
-    put(gearEl, h('div.lab-go', h('button.btn.gold', { type: 'button', onclick: toTeam }, 'Open this party in the Team Builder'), h('button.btn.sm', { type: 'button', onclick: copyText }, 'Copy as text'), store.get(scoped(KEEP), null) ? h('button.btn.sm.ghost', { type: 'button', onclick: backTeam }, 'Bring back my earlier team') : null),
+    put(gearEl, h('div.lab-go', h('button.btn.sm', { type: 'button', onclick: copyText }, 'Copy as text')),
       many.length ? h('details.lab-weak', { open: true }, h('summary', `You need more than one of ${many.length} piece${many.length > 1 ? 's' : ''}`), h('ul', many.map(p => h('li', h('b', `${p.n}× ${name(p.k, p.id)}`), ` for ${p.who.map(u => SHORT[u]).join(', ')}${own ? ` (you have ${have(p)})` : ''}`)))) : null, el);
   }
   // what each piece does here: the unit's own burst without it, and its bonuses with a condition, working or not
@@ -391,7 +289,7 @@ export async function turnsView(_, q) {
       const k = JSON.stringify([plan, st.lead, st.race, st.burst, st.jobs, st.order]); if (el.dataset.why && whyKey === k) return; whyKey = k; for (const x of el.querySelectorAll('.lab-rs, .lab-cd, .lab-over')) x.remove(); whyGear(el, me).catch(e => console.error(e)); }, 350);
   }
   async function whyGear(el, me) {
-    const T0 = st.burst, G0 = gear, order = st.order.slice(), jobs = { ...st.jobs }, by = leads(), p = plan, race = st.race, own = u => (G0[u].b ? { ...G0[u].b } : null), arts = [...el.querySelectorAll('article.gp')];
+    const T0 = st.burst, G0 = gear, order = st.order.slice(), jobs = { ...st.jobs }, by = leads(), p = plan, race = foe(), own = u => (G0[u].b ? { ...G0[u].b } : null), arts = [...el.querySelectorAll('article.gp')];
     for (const [i, u] of order.entries()) {
       const b = own(u), U = K.units[u], a = arts[i]; if (!b || !a) continue;
       const calc = (x, full) => gearOf({ id: U.uid, builds: [x], b: 0 }, !!U.mag, full), g = await calc(b, true); if (me !== whyN) return; if (!g) continue;
@@ -409,7 +307,7 @@ export async function turnsView(_, q) {
     }
     el.dataset.why = '1';
   }
-  function draw() { out = plan && st.order.length ? run(plan) : null; drawBuild(); drawSides(); drawParty(); drawPick(); drawSet(); drawGo(); drawSum(); drawReady(); drawTurns(); if (out) drawGear(); else { shown = null; gearN++; put(gearEl); } whyGearSoon(); goEl.hidden = !out && !waiting; }
+  function draw() { out = plan && st.order.length ? run(plan) : null; drawBoss(); drawParty(); drawSet(); drawGo(); drawSum(); drawReady(); drawTurns(); if (out) drawGear(); else { shown = null; gearN++; put(gearEl); } whyGearSoon(); goEl.hidden = !out && !waiting; }
 
   /* ---------- changing one unit's turn ---------- */
   function edit(t, u) {
@@ -438,7 +336,7 @@ export async function turnsView(_, q) {
   if (skipped.length) { const names = skipped.map(id => ui.rows[id]?.[0] || id); notes.push(`Not in the planner: ${names.join(', ')}. It knows Neo Vision+ units only.`); drawSet(); }
   const sec = (id, title, tone, ...kids) => h('section.lab-sec', { id }, h('h2.sh', { style: { '--tone': `var(--t-${tone})` } }, title), ...kids);
   return h('div.page.labpage', h('h1.page-title', 'Turn planner'), h('p.dim', 'Set up, burst together, recover, burst again. Every unit is taken as NV+, level 130, EX+3, with its LB full on turn 1.'),
-    jumpBar([['l-build', 'Build a team'], ['l-party', 'Party'], ['l-damage', 'Damage'], ['l-ready', 'Strengths'], ['l-turns', 'Turn by turn'], PU ? ['l-pull', 'What to pull'] : null, ['l-gear', 'Gear'], ['l-how', 'How it counts']].filter(Boolean)),
-    sec('l-build', 'Build me a team', 'gold', buildBox), sec('l-party', 'Party', 'gold', sideEl, partyEl, pickEl, setEl), sec('l-damage', 'Damage', 'nv', goEl, sumEl), sec('l-ready', 'Strengths and weaknesses', 'green', readyEl), sec('l-turns', 'Turn by turn', 'cyan', turnsEl), PU ? sec('l-pull', 'What to pull', 'gold', pullEl) : null, sec('l-gear', 'Gear used here', 'steel', gearEl, h('p.fine', 'To change a piece, open the party in the Team Builder, change it there, and press "Plan the turns". A unit can wear two of the same item if you have two. Some passives only count once: those are left out for the second copy.')),
-    sec('l-how', 'How it counts', 'steel', h('ul.thow', ['Damage is worked out from the game\'s own skill data, not measured in a battle. Use it to compare plans.', 'A plan is judged by its first full burst: every attacker\'s limit burst in one turn. Then by how soon and how hard the next ones land, and by the party being protected each turn. Damage in between hardly counts.', 'Limit bursts of one turn are tapped together. The chain is built from the game\'s hit frames: +10% a hit, +40% on the same frame, +20% for a shared element, up to each unit\'s cap.', 'What a limit burst does to the boss helps its own damage that turn, and everyone\'s from the next turn.', 'Only limit bursts are counted. Damage from the moves themselves is left out.', 'Buffs of the same kind don\'t stack: the strongest one counts.', 'Rain & Lasswell\'s LB is refilled for the first five turns in the game files. The companion\'s unit page says three. If turn 4 comes up empty, use Fill LB.', 'The boss is taken to have no resistances of its own, and to keep every debuff.'].map(x => h('li', x)))));
+    jumpBar([['l-party', 'Party'], ['l-damage', 'Damage'], ['l-ready', 'Strengths'], ['l-turns', 'Turn by turn'], PU ? ['l-pull', 'What to pull'] : null, ['l-gear', 'Gear'], ['l-how', 'How it counts']].filter(Boolean)),
+    sec('l-party', 'Party', 'gold', bossEl, partyEl, setEl), sec('l-damage', 'Damage', 'nv', goEl, sumEl), sec('l-ready', 'Strengths and weaknesses', 'green', readyEl), sec('l-turns', 'Turn by turn', 'cyan', turnsEl), PU ? sec('l-pull', 'What to pull', 'gold', pullEl) : null, sec('l-gear', 'Gear used here', 'steel', gearEl, h('p.fine', 'To change a piece, change it in the Team Builder and press "Plan the turns". A unit can wear two of the same item if you have two. Some passives only count once: those are left out for the second copy.')),
+    sec('l-how', 'How it counts', 'steel', h('ul.thow', ['Damage is worked out from the game\'s own skill data, not measured in a battle. Use it to compare plans.', 'A plan is judged by its first full burst: every attacker\'s limit burst in one turn. Then by how soon and how hard the next ones land, and by the party being protected each turn. Damage in between hardly counts.', 'Limit bursts of one turn are tapped together. The chain is built from the game\'s hit frames: +10% a hit, +40% on the same frame, +20% for a shared element, up to each unit\'s cap.', 'What a limit burst does to the boss helps its own damage that turn, and everyone\'s from the next turn.', 'Only limit bursts are counted. Damage from the moves themselves is left out.', 'Buffs of the same kind don\'t stack: the strongest one counts.', 'Rain & Lasswell\'s LB is refilled for the first five turns in the game files. The companion\'s unit page says three. If turn 4 comes up empty, use Fill LB.', 'With an event chosen, the boss\'s element resistances, race and break immunities count. Without one it has none. Its DEF and SPR are never counted, because the data doesn\'t have them: the numbers compare teams and plans, they can\'t say on which turn a boss falls.'].map(x => h('li', x)))));
 }

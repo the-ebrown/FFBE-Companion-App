@@ -25,7 +25,7 @@ function apply(s, u, fx, t, ally) {
       case '171': for (const w of who) { const m = v[1] === '2' ? 'M' : 'P', key = `mod${m}${v[5]}`; s.mods[w][m].add(key); put(s.b[w], key, +v[3] / 100, t, Math.min(99, +v[4])); } break;
       case '95': for (const w of who) for (let e = 0; e < 8; e++) if (+v[e]) put(s.b[w], `imb${e}`, 1, t, +v[8]); break;
       case '33': if (tg === '1') for (let e = 0; e < 8; e++) if (+v[e] < 0) put(s.en, `res${e}`, -v[e], t, +v[9]); break;
-      case '24': if (tg === '1') { put(s.en, 'DEF', -v[1], t, +v[4]); put(s.en, 'SPR', -v[3], t, +v[4]); put(s.en, 'ATK', -v[0], t, +v[4]); put(s.en, 'MAG', -v[2], t, +v[4]); } break;
+      case '24': if (tg === '1') ['ATK', 'DEF', 'MAG', 'SPR'].forEach((n, i) => { if (!s.boss?.brk?.[i]) put(s.en, n, -v[i], t, +v[4]); }); break; // none of those the boss is immune to
       case '163': for (const w of v[0].split('&')) put(s.en, `wt${w}`, +v[1], t, +v[4]); break;
       case '160': for (const [q, L] of x) { if (q === '2') s.fe = { v: L.map(n => -n), end: t + v[0] - 1 }; if (q === '10') s.fa = { v: L, end: t + v[0] - 1 }; } break;
       case '125': for (const w of who) s.lb[w] = Math.min(FULL, s.lb[w] + +v[0]); break;
@@ -55,9 +55,10 @@ function hit(s, K, u, t, own = null) {
   let amp = 0, res = 0;
   for (const i of els) { amp += live(b, `amp${m}${i}`, t) + (s.fa && s.fa.end >= t ? s.fa.v[i] : 0); res += en(`res${i}`) + (s.fe && s.fe.end >= t ? s.fe.v[i] : 0); }
   if (els.length) { amp /= els.length; res /= els.length; }
+  if (s.boss) res = Math.max(-95, res - (els.length ? els.reduce((n, i) => n + (s.boss.res[i] || 0), 0) / els.length : s.boss.ne || 0)); // the boss's own resistance, or weakness
   const lb = Math.min(300, e[1]) + live(b, 'LB', t); let imp = Infinity; for (const w of g.wt) imp = Math.min(imp, en(`wt${w}`)); if (!g.wt.length) imp = 0;
   const all = live(b, `kill${m}0`, t); let kill = 0;
-  if (race) kill = 1 + (e[4][race - 1] + Math.max(live(b, `kill${m}${race}`, t), all)) / 100;
+  if (race.length) { for (const r of race) kill += 1 + (e[4][r - 1] + Math.max(live(b, `kill${m}${r}`, t), all)) / 100; kill /= race.length; }
   else { for (let r = 1; r < 13; r++) kill += 1 + (e[4][r - 1] + Math.max(live(b, `kill${m}${r}`, t), all)) / 100; kill /= 12; }
   const d = stat * stat * 2.3 * .925 * mod * e[2] * (s.classic ? e[3] : 1) * (1 + lb / 100) * (1 + imp / 100) * (1 + amp / 100) * (1 + res / 100) * kill;
   return { d, buff, mod, lb, imp, amp, res, kill, els, lead: leadFor(s, u) };
@@ -78,10 +79,11 @@ function chainOf(list) { // [{ u, U, els, solo }], in party order
 export const atCap = (l, cap) => { const c = Math.min(8, Math.max(4, cap)) - 4, i = Math.min(3, Math.floor(c)); return l[i] + (l[i + 1] - l[i]) * (c - i); };
 
 /** K: kits.json; order: units in casting order; plan: { turn: { unit: 'LB' | 'ATK' | ['Move' or 'Move>Ally'] } }
- *  gear: { unit: { e: [stat, LB %, variance, chain, [12 killers]], mpmax, wt } }; race: 0 any, 1-12; lead: leader's ATK and MAG %, one number or { unit: % }
+ *  gear: { unit: { e: [stat, LB %, variance, chain, [12 killers]], mpmax, wt } }; race: 0 any, 1-12, or a boss { r: [races], res: [8 resistances], ne: to non-elemental hits, brk: [immune to ATK, DEF, MAG, SPR breaks] }; lead: leader's ATK and MAG %, one number or { unit: % }
  *  -> { tot: [damage a turn], bad: [{ t, u, m, why, ... }], log: [{ t, lb0, mp0, lb1, mp1, d, hits, mit, rev, brk }] } */
+export const racesOf = race => (race && typeof race === 'object' ? race.r : race ? [race] : []);
 export function simulate(K, order, plan, gear, race = 0, lead = 2000, tap = null) {
-  const s = { classic: !!K.classic, o: order, g: gear, race, lead, b: {}, mods: {}, en: new Map(), fa: null, fe: null, lb: {}, late: [], M: {}, mp: {} };
+  const s = { classic: !!K.classic, o: order, g: gear, race: racesOf(race), boss: race && typeof race === 'object' ? race : null, lead, b: {}, mods: {}, en: new Map(), fa: null, fe: null, lb: {}, late: [], M: {}, mp: {} };
   for (const u of order) { s.b[u] = new Map(); s.mods[u] = { P: new Set(), M: new Set() }; s.lb[u] = FULL; s.M[u] = gear[u].mpmax; s.mp[u] = gear[u].mpmax; }
   for (const u of order) apply(s, u, K.units[u].pre, 1);
   const bad = [], used = {}, count = {}, lbu = {}, role = {}, tot = [], log = [], T = Object.keys(plan).map(Number).sort((a, b) => a - b), TAP = (tap || K.tap).filter(u => order.includes(u));
@@ -162,7 +164,7 @@ export function worth(K, order, plan, gear, race, lead, goal = null) {
     if (tank.T && !l.cov.p) safe *= .97; if (tank.W && !l.cov.m) safe *= .97; if (tank.H && !l.heal) safe *= .985;
   });
   // jobs the party has to have done, whoever does them: 40% for never, all of it for every turn
-  for (const n of goal?.need || []) safe *= .4 + .6 * log.filter(l => (n === 'H' ? l.heal : l.cov[n === 'T' ? 'p' : 'm'])).length / log.length;
+  for (const n of goal?.need || []) safe *= .4 + .6 * log.filter(l => (n === 'H' ? l.heal : n === 'R' ? l.rev : l.cov[n === 'T' ? 'p' : 'm'])).length / log.length;
   next.sort((a, b) => b - a).slice(0, 3).forEach((x, i) => { v += x * [.5, .25, .12][i]; });
   // a once-per-battle move has to earn its place: spent for nothing, it is missing later
   return { v: v * safe * .9985 ** once * .97 ** Math.min(bad.length, 40), tot, bad, log };
@@ -233,7 +235,7 @@ export function tidy(K, order, plan, gear, race, lead, C = Object.fromEntries(or
         for (let pos = A.length; pos >= 0; pos--) {
           A.splice(pos, 0, c); const now = W(p); A.splice(pos, 1);
           if (now.bad.length > was.bad.length || now.v < was.v * floor) continue;
-          const v = now.v / was.v + (m.fx.some(f => SHIELD.has(f[0])) ? .004 : 0) - m.mp * 1e-7 - (race && m.fx.some(f => (f[0] === '92' || f[0] === '93') && !f[3].slice(0, 8).some(q => q.startsWith(`${race}&`) || q.startsWith('0&'))) ? .003 : 0); if (!win || v > win.v) win = { v, c, pos };
+          const v = now.v / was.v + (m.fx.some(f => SHIELD.has(f[0])) ? .004 : 0) - m.mp * 1e-7 - (racesOf(race).length && m.fx.some(f => (f[0] === '92' || f[0] === '93') && !f[3].slice(0, 8).some(q => q.startsWith('0&') || racesOf(race).some(r => q.startsWith(`${r}&`)))) ? .003 : 0); if (!win || v > win.v) win = { v, c, pos };
         }
       }
       if (!win) break; A.splice(win.pos, 0, win.c);
