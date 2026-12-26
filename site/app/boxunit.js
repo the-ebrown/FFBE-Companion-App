@@ -284,7 +284,7 @@ function capsPanel(r) {
     overB.length ? h('p.cap-tip', `${overB.join(', ')}: the equipment boost is over its limit.`) : null];
 }
 /* ---------- what helps in battle beside the six stats: LB, evasion, killers, ailments ---------- */
-const BONUS = [['lbTurn', 'LB gauge per turn', ''], ['lbStart', 'LB gauge at the start', ''], ['lbFill', 'LB fill rate', '%'], ['lbDmg', 'LB damage', '%'], ['evadeP', 'Physical evasion', '%'], ['evadeM', 'Magic evasion', '%'], ['mpTurn', 'MP per turn', '%'], ['mpCost', 'MP cost reduction', '%'], ['jump', 'Jump damage', '%'], ['evoke', 'Esper damage', '%']];
+const BONUS = [['chain', 'Chain cap', '%'], ['chainX', 'Chain cap past the limit', '%'], ['lbTurn', 'LB gauge per turn', ''], ['lbStart', 'LB gauge at the start', ''], ['lbFill', 'LB fill rate', '%'], ['lbDmg', 'LB damage', '%'], ['evadeP', 'Physical evasion', '%'], ['evadeM', 'Magic evasion', '%'], ['mpTurn', 'MP per turn', '%'], ['mpCost', 'MP cost reduction', '%'], ['jump', 'Jump damage', '%'], ['evoke', 'Esper damage', '%']];
 const ALWAYS = new Set(['lbTurn', 'lbFill', 'lbDmg', 'evadeP', 'evadeM']);
 const fromList = (l, val) => h('ul.bld-parts', l.map(x => h('li', h('span.bld-src', x.src), h('b', val(x)))));
 function morePanel(r) {

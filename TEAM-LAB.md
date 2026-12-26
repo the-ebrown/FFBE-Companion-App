@@ -1,0 +1,81 @@
+# Team Lab
+
+A personal copy of [FFBE Companion](https://github.com/bigboss00snake/FFBE-Companion-App) (MIT, see `LICENSE` and `NOTICE.md`), with a turn
+planner and a gear picker that counts more of what makes a limit burst hit hard. Work is on the branch `team-lab`.
+
+## Run it
+    python3 tools/lab-serve.py          # this computer only: http://localhost:8820/#/turns
+    python3 tools/lab-serve.py --lan    # also a tablet on the same Wi-Fi
+
+## What is different
+**Gear picker (Team Builder)**
+- Counts the chain cap: 4x, up to 6x from passives, 8x with two weapons on Lasswell, Rhus and Daisy.
+- Counts the party's weapon-type debuffs, ATK, MAG and LB damage buffs, and the leader skill.
+- The bonus that needs a unit's own TMR or STMR only counts when one is worn. (577 Neo Vision units; 142 whose names differ still count it always.)
+- A planned Neo Vision unit is NV+, level 130, fully enhanced, with pots and doors full. It was plain NV with a 400% cap.
+- The fifth materia slot takes EX Abilities only, and the same Tenet counts once.
+- Clash of Wills gear is its own choice, "Best + Clash of Wills".
+- Neo Vision units are geared for their limit burst. Each card lists other weapons and the next best piece for each slot, with the difference in damage.
+- Killers: "Boss race" in the Team Builder (the event's own, any race, or one race) goes with the party to and from the Turn planner.
+  Any race, or an event whose race isn't known, counts killers at their average over the twelve races. They were ignored before.
+
+**Wearing two of the same item** (checked in the game's own code, `libgame.so` v0.2.13)
+- Allowed: the equip check has no rule against it, for weapons or accessories. Each needs its own copy.
+- A passive counts again only if the ability table lets it (`F_ABILITY_MST` column `z1q8AIXD` = 1). `data/lab/nostack.json` lists the
+  items with a passive that counts once; the picker and the stats page both follow it.
+- One-only materia: the companion's list, once per unit.
+
+**Turn planner** (`#/turns`): any party of up to six Neo Vision+ units (172), and any of them twice ("+ 2nd Daisy").
+The six it started with have prepared gear and turns. For any other party the gear is picked (5 to 10 seconds a unit) and the turns searched when you open it.
+Each unit has a job: attacks, supports, tanks physical or magic, heals. All but attackers wear gear for that job and need not join the burst. Each card says whether the leader skill boosts that unit, and how many each possible leader would cover.
+"Open this party in the Team Builder" takes the party and its gear there (a sixth unit goes in the friend's place), "Copy as text" copies it with every source, and "Bring back my earlier team" restores what was there.
+
+## Files
+| File | What |
+|---|---|
+| `site/app/lab.js` | the planner page |
+| `site/app/lab-sim.js`, `lab-worker.js` | the turn simulator and the search |
+| `site/app/lab-party.js` | what a party brings, read from skill text |
+| `site/games/ffbe/data/lab/` | the six units' moves, gear sets, prepared plans, trust bonuses |
+| `site/app/lab-units.js` | the other units: their data, and gear for any party |
+| `tools/lab-export/units.py`, `unit-ids.json` | reads every NV+ unit's moves from the game tables; prints any difference from the six checked by hand |
+| `tools/lab-gear.mjs` | adds chain cap lines and EX marks to `gear-fx.json`; run again after taking a newer one from upstream |
+| `tools/lab-sets.mjs` | picks the prepared gear sets and the pull order from the whole game, never from a save (about 20 minutes); then run `lab-plans.mjs`, `lab-plans-share.mjs`, `lab-plans-fill.mjs` |
+| `tools/lab-plans.mjs` | searches for better prepared plans |
+| `tools/lab-plans-share.mjs`, `lab-plans-fill.mjs`, `lab-mp.mjs` | later passes on the prepared plans: share between races, fill slots, correct MP |
+| `tools/lab-export/` | the Python that made the data and the reference results. It reads the exvius-offline-beta project and gear files from an older work folder, so it is kept for reference |
+
+Changes to the companion's own files are marked `Team Lab`.
+
+## Checks
+    node tools/check-lab.mjs     # the simulator against 138 reference plans, and the search against the rules
+    node tools/check-gear.mjs    # the companion's own gear check
+
+## Not settled: check in game
+- The damage is worked out from skill data, not measured. Compare plans with it; don't expect the exact number.
+- Rain & Lasswell's LB refill: five turns in the game files, three on the companion's unit page.
+- Whether passive % also applies to vision card stats. The page adds them flat everywhere. If the game multiplies them, real ATK is about 10% higher.
+- Soul Blood reaching a sixth unit, and event rules on who can join.
+- Damage of moves other than limit bursts isn't counted.
+- MP counts EX+3, pots and doors as full. Where no legal move fits a slot it stays empty, and the page lists it under Weak spots.
+
+## Gear choices and what to pull
+
+- Signature: everything with a known source except Clash of Wills gear. That includes crafted, quest and shop pieces. Trust rewards may repeat, other pieces count once.
+- No extra pulls: one copy each of crafted, quest and shop pieces and of the six units' own trust rewards. Pieces bought with Summon Coins or given by step-up summons count as pulls, so they are left out.
+- Clash of Wills: the same as Signature, with Celestite gear.
+- Vision cards are chosen with the gear, per unit and boss race. LB damage over the 300% cap counts for nothing.
+- What to pull starts from the No extra pulls sets. Each unit adds one TMR and one STMR to whoever gains most, their other gear may change to suit, and the next unit is measured with the earlier ones already pulled.
+
+## How a plan is judged
+- Setup, burst, recover, burst again. The first full burst (turn 3 unless you choose 2 or 4) counts most: every attacker's limit burst in one turn. Then how strong and how soon the next full bursts are.
+- Damage outside those turns hardly counts. A turn where the party takes less than 50% off the damage costs up to a fifth. Once-per-battle moves cost a little, so they aren't wasted.
+- A unit marked "Supports" need not burst.
+- Boss attacks are not simulated: the planner checks that protection is up, not that the party survives.
+- Limit bursts of a turn are tapped together. The chain comes from the hit frames in F_LIMITBURST_MST (`tools/lab-export/chain.py`) and the rules in the companion's Chaining guide. Rhus, Lasswell and Taivas share the same frames, Rain & Lasswell hit on those and halfway between, and Daisy and Fina share theirs.
+- To check in game: whether real taps line up that well, and how long Torrent Footwork lasts (taken as four turns from the data).
+- `kits.json` with `classic: 1` gives the older rules, which `check-lab.mjs` compares with the reference plans.
+- Other units' moves are read by a program, not checked by hand. 165 of 172 limit bursts match the companion's text. Not counted: esper (evoke) limit bursts, Tifa's second form, Neo Exdeath's second form; morale counts as 100%.
+- A tank that isn't covering costs 3% a turn, a healer that isn't healing 1.5%.
+- Team Builder: "Add to my box" (one unit) and "Add party to my box" keep units with the form, level and gear they have there.
+- "Pick the sixth unit for me" (`site/app/lab-best.js`): tries every NV+ unit in the free place, in the party's own turn plan. Three quick rounds use `data/lab/units-gear.json` (each unit's best gear strength; rebuild with `tools/lab-unit-gear.mjs`), then the last five get real gear and a longer search. Quick rounds can drop a unit that a long search would have liked.

@@ -1,5 +1,5 @@
 // main.js: boots the chosen game, builds the shell (header, nav) and routes hash URLs.
-import { G, bootGame, h, img, asset, appVersion, versionLabel, fmt, artBoxes } from './core.js';
+import { G, bootGame, labGates, h, img, asset, appVersion, versionLabel, fmt, artBoxes } from './core.js';
 import * as V from './views.js';
 import * as I from './items.js';
 import * as EV from './events.js';
@@ -25,10 +25,10 @@ const routes = {
   banner: id => (id.startsWith('eo-') ? O.bannerView(id.slice(3)) : U.bannerView(id)),
   events: () => (O.isOffline() ? O.eventsView() : EV.eventsView()), event: id => (id.startsWith('eo-') ? O.eoEventView(id.slice(3)) : EV.eventView(id)), shops: EV.shopsView, shop: id => (String(id).startsWith('eo-') ? O.eoShopView(id.slice(3)) : EV.shopView(id)), about: V.aboutView,
   skills: () => import('./skills.js').then(m => m.skillsView()), skill: name => import('./skills.js').then(m => m.skillView(name)), // every skill and who has it (owner, 2026-12-18)
-  visioncards: VC.vcsView, vc: VC.vcView, espers: ES.espersView, esper: ES.esperView, box: BX.boxView, team: TM.teamView, expeditions: EX.expeditionsView, account: SV.campaignView, campaign: SV.campaignView, // Campaign was renamed Account; old links still work
+  visioncards: VC.vcsView, vc: VC.vcView, espers: ES.espersView, esper: ES.esperView, box: BX.boxView, team: TM.teamView, turns: (id, q) => import('./lab.js').then(m => m.turnsView(id, q)), /* Team Lab */ expeditions: EX.expeditionsView, account: SV.campaignView, campaign: SV.campaignView, // Campaign was renamed Account; old links still work
 };
 // which nav tab lights up for each route
-const tabOf = { '': 'home', home: 'home', unit: 'units', units: 'units', tiers: 'units', item: 'items', items: 'items', skill: 'skills', skills: 'skills', event: 'events', events: 'events', shop: 'shops', shops: 'shops', banner: 'banners', banners: 'banners', about: 'about', handbook: 'handbook', search: 'home', vc: 'visioncards', visioncards: 'visioncards', esper: 'espers', espers: 'espers', box: 'box', team: 'team', expeditions: 'expeditions', campaign: 'account', account: 'account' };
+const tabOf = { turns: 'turns', '': 'home', home: 'home', unit: 'units', units: 'units', tiers: 'units', item: 'items', items: 'items', skill: 'skills', skills: 'skills', event: 'events', events: 'events', shop: 'shops', shops: 'shops', banner: 'banners', banners: 'banners', about: 'about', handbook: 'handbook', search: 'home', vc: 'visioncards', visioncards: 'visioncards', esper: 'espers', espers: 'espers', box: 'box', team: 'team', expeditions: 'expeditions', campaign: 'account', account: 'account' };
 
 const NS = 'http://www.w3.org/2000/svg';
 function glyph(name) {
@@ -210,7 +210,7 @@ function shell() {
 }
 
 async function start() {
-  await bootGame();
+  await bootGame(); await labGates();
   await initLang(G.base); // the words come before the first page is drawn
   SV.migrateSplit(); // saves imported before the Official / Offline split move to the Offline side
   applyLook(); // the reader's backgrounds, before the theme paints the default ones

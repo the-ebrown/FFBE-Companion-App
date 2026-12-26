@@ -19,6 +19,8 @@ G.cfg = JSON.parse(fs.readFileSync(path.join(GAME, 'game.json'), 'utf8')); G.id 
 const { pickGear, fightOf } = await app('gearview.js'), { evalGear } = await app('gearpick.js'), { compute, loadBuild } = await app('stats.js'), { levelCap, formOf, canWear } = await app('boxunit.js');
 
 const ui = await load('data/units.json'), tu = await load('data/team-units.json'), gear = await load('data/gear.json');
+const FXH = await load('data/gear-fx.json'), howOf = k => (k[0] === 'e' ? FXH.e[k.slice(1)]?.[4] : FXH.m[k.slice(1)]?.[1]) || 0; // 35: trust rewards and what is made from them can be had again
+
 if (!ui || !tu || !gear) { console.error('check-gear: no data to read'); process.exit(1); }
 const at = k => ui.fields.indexOf(k), list = s => (s || '').split(',').filter(Boolean);
 const member = id => { const r = ui.rows[id], p = tu.rows[id]?.at(-1); if (!r || !p) return null; const lv = {}; tu.families.forEach((f, i) => (lv[f] = +p[1][i] || 0));
@@ -49,7 +51,7 @@ for (const [k, pids] of parties.entries()) {
     const uq = (g.build.mat || []).filter(id => gear.m[id][0]); if (new Set(uq).size < uq.length) say(`${m.name}: a unique materia twice`);
     if (V) console.log(`${m.name} [${g.job}${g.U.dw2 ? '' : ' LB'}] ${STATS.map(s => `${s} ${r.stats[s].total}`).join(' ')}\n   ${Object.values(g.build.eq).map(id => L.items.get('e' + id).name).join(' | ')}\n   ${(g.build.mat || []).map(id => L.items.get('m' + id).name).join(' | ')} · ${L.esper?.name || '-'} · ${L.vc?.name || '-'}`);
   }
-  for (const [id, l] of used) if (l.length > 1 && !(l[0].get?.trust || []).some(t => !/super/i.test(t.kind))) say(`${l[0].name} is used ${l.length} times but can only be had once`);
+  for (const [id, l] of used) if (l.length > 1 && !(howOf(id) & 35)) say(`${l[0].name} is used ${l.length} times but can only be had once`);
 }
 /* a bonus only some units get (one piece in six, 2026-12-18): the FFXV fatigues' fire resistance is Noctis's, not Rain's */
 {

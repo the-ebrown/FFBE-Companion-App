@@ -7,7 +7,7 @@
 import { G, load, rows, h, img, fmt, store, toast, search, cmp, STATS, onInput, put, unitFile, closeBeside, lightUp, holdPressed, once, localDay } from './core.js';
 import { section, why, pill, jumpBar } from './views.js';
 import { readBox } from './box.js';
-import { saveCopies, boxCopies, updateCopy, ownedUnitIds, ownedItems, buildsOf } from './copies.js';
+import { saveCopies, boxCopies, addBoxCopy, removeBoxCopy, spelledOut, updateCopy, ownedUnitIds, ownedItems, buildsOf } from './copies.js';
 import { compute, loadBuild, FORM_RANK } from './stats.js';
 import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
@@ -17,6 +17,7 @@ import { lookPicker } from './look.js';
 import { ctxOf, dmgOf, lvOf, meet, score, maxOf, fitPct, autoPick, together, rankFriends, bestFriend } from './teamscore.js';
 import { capAt, eventDay, rankOf } from './release.js';
 import { rulesData, ruleOf, barred, problems, rankIn } from './partyrules.js';
+import { RACES } from './fx.js';
 import { pickGear, fightOf, gearPanel, hasGear, wears, BUILD } from './gearview.js';
 import { nm } from './i18n.js';
 
@@ -69,7 +70,7 @@ function member(D, id, tier, o = {}) {
 }
 // a party member from one of the reader's copies (save or My box): the slot keeps the copy's key and its own working
 // copy of the details and builds, so changes made in the Team Builder stay with the team until saved to the unit
-const DETAIL = ['f', 'fid', 'ex', 'lv', 'lb', 'pots', 'doors', 'up'];
+const DETAIL = ['f', 'fid', 'ex', 'lv', 'lb', 'pots', 'doors', 'up', 'enh'];
 const jclone = x => (x == null ? x : JSON.parse(JSON.stringify(x)));
 function fromCopy(D, c, o = {}) {
   const profs = D.profiles(c.uid);
@@ -115,10 +116,12 @@ export async function teamView() {
     goal: T.goals.some(g => g.id === pick('goal')) ? pick('goal') : T.goals[0].id,
     pool: ['save', 'box', 'all'].includes(pick('pool')) ? pick('pool') : null,
     fillFriend: pick('ff') !== '0',
-    gear: ['own', 'all', 'no'].includes(pick('gear')) ? pick('gear') : null, // auto-pick also equips: from what you own, from everything, or not at all
+    gear: ['own', 'all', 'cow', 'free', 'no'].includes(pick('gear')) ? pick('gear') : null, // auto-pick also equips: from what you own, from everything, or not at all
     cap: pick('cap') === '1', // only what was out when the event was released
     // the party leader (a slot, 0-4), whose leader skill the party gets; null = the first member with a leader skill
     lead: /^[0-9]$/.test(pick('ld') ?? '') ? +pick('ld') : null,
+    // Team Lab: the boss race the gear is for, 1-12 as in the Turn planner; 0 any race; null the event's own (any race without an event)
+    race: /^([0-9]|1[0-2])$/.test(pick('race') ?? '') ? +pick('race') : null,
   };
   // where auto-pick and the picker look first: your save's units, then My box, then every unit
   const SAVE = saveCopies(), hasSave = SAVE.length > 0;
@@ -196,7 +199,7 @@ export async function teamView() {
   const enc = m => (m ? `${m.id}~${m.tier}${m.pin ? '~1' : ''}` : '');
   const loadOf = m => (m && (m.ck || m.builds) ? { id: m.id, src: m.src, ck: m.ck, cp: m.cp, builds: m.builds, b: m.b } : null);
   const save = () => {
-    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), fa: st.friend && !st.friend.auto ? '0' : '', ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', gear: st.gear, cap: st.cap ? '1' : '', ld: st.lead ?? '' };
+    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), fa: st.friend && !st.friend.auto ? '0' : '', ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', gear: st.gear, cap: st.cap ? '1' : '', ld: st.lead ?? '', race: st.race ?? '' };
     const q = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null));
     // only while this page is open: a pop-up closing on the way to a unit's page would pull the reader back here
     if (/^#\/team(\?|$)/.test(location.hash)) history.replaceState(null, '', `#/team${q.toString() ? `?${q}` : ''}`);
@@ -208,16 +211,16 @@ export async function teamView() {
   const TEAMS = scoped('teams');
   const readTeams = () => store.get(TEAMS, []) || [];
   const writeTeams = l => store.set(TEAMS, l);
-  const snapshot = () => ({ u: st.slots.map(enc), fr: enc(st.friend), fa: st.friend?.auto ? '1' : '0', ev: st.ev || null, d: st.d, goal: st.goal, en: EV?.title || null, ld: st.lead, cap: st.cap, L: [...st.slots.map(loadOf), loadOf(st.friend)] });
+  const snapshot = () => ({ u: st.slots.map(enc), fr: enc(st.friend), fa: st.friend?.auto ? '1' : '0', ev: st.ev || null, d: st.d, goal: st.goal, en: EV?.title || null, ld: st.lead, cap: st.cap, race: st.race, L: [...st.slots.map(loadOf), loadOf(st.friend)] });
   // into the selected party; its own content comes back with Undo, or with "Undo changes"
   async function loadTeam(t) {
-    const was = { slots: st.slots, friend: st.friend, lead: st.lead, ev: st.ev, d: st.d, goal: st.goal, cap: st.cap }, wasId = savedId;
+    const was = { slots: st.slots, friend: st.friend, lead: st.lead, ev: st.ev, d: st.d, goal: st.goal, cap: st.cap, race: st.race }, wasId = savedId;
     st.slots = fiveOf(i => parseM(t.u[i]));
     st.friend = parseF(t.fr, t.fa ?? '0'); // a team saved before the friend followed the party keeps the one it has
     st.slots.forEach((m, i) => restore(m, t.L?.[i]));
     restore(st.friend, t.L?.[T.slots]);
     for (const m of st.slots) if (m) m.owned = owned.has(m.id);
-    st.ev = t.ev || null; st.d = t.d ?? null; st.goal = T.goals.some(g => g.id === t.goal) ? t.goal : st.goal; st.lead = t.ld ?? null; st.cap = !!t.cap;
+    st.ev = t.ev || null; st.d = t.d ?? null; st.goal = T.goals.some(g => g.id === t.goal) ? t.goal : st.goal; st.lead = t.ld ?? null; st.cap = !!t.cap; st.race = t.race ?? null;
     const as = id => { savedId = id; store.set(scoped('team.savedId'), id); };
     as(t.id);
     await loadEvent(); await draw();
@@ -563,17 +566,23 @@ export async function teamView() {
     const unitCards = cards('Pick units from', st.pool, v => { st.pool = v; }, [hasSave ? ['save', 'My save', `${units(nSave)} from your game`, 'nav-box.webp'] : null,
       ['box', 'My box', nBox ? `${units(nBox)} you added here` : 'Empty: add units in My Box', 'kind-chest.webp'], ['all', 'Every unit', 'Plan with units you don\'t own', 'nav-units.webp']]);
     const gearCards = cards('Equip them with', st.gear, v => { st.gear = v; }, [hasSave ? ['own', 'Best I own', 'Only gear in your save', 'equip-sword.webp'] : null,
-      ['all', 'Best in the game', 'Says where to get each piece', 'nav-items.webp'], ['no', 'Leave gear alone', 'Only the units change', 'equip-clothes.webp']]);
+      ['all', 'Best in the game', 'Says where to get each piece', 'nav-items.webp'], ['free', 'No extra pulls', 'Crafted, quest and shop gear, and the party\'s own trust rewards', 'nav-items.webp'], ['cow', 'Best + Clash of Wills', 'The same, with the Celestite sets allowed', 'nav-items.webp'], ['no', 'Leave gear alone', 'Only the units change', 'equip-clothes.webp']]);
+    const er = evRaces(), auto = EV ? (er.length ? er.join(', ') : 'race not known, so any') : null;
+    const raceRow = h('div.apk', { role: 'group', 'aria-label': 'Boss race' }, h('p.apk-l', 'Boss race'), h('div.lab-f',
+      h('div.lab-c', [...(EV ? [[null, `This event: ${auto}`]] : []), [0, 'Any race'], ...RACES.map((r, i) => [i + 1, r])].map(([v, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(EV ? st.race === v : (st.race ?? 0) === v), onclick() { st.race = v; draw(); } }, t))),
+      h('p.fine', 'Used when gear is chosen. A race counts killers for that race; any race counts their average over all twelve. To change gear already on, press "Equip this party" again.')));
     const ff = h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.fillFriend || null, onchange(e) { st.fillFriend = e.target.checked; if (st.fillFriend && !st.friend) friendFor = null; draw(); } }), h('span', 'Pick the friend for me'));
     // bases under the party: one setting shared with the unit page's Base on / off button
     const bases = h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: store.get('unit.base', true) || null, onchange(e) { store.set('unit.base', e.target.checked); floorEl.classList.toggle('nobase', !e.target.checked); } }), h('span', 'Show bases'));
     drawParties();
     put(ctlEl,
       group('Build for', 'red', navIcon('events'), null, EV ? h('p.tgrp-ev', h('b', EV.title), h('span.small.dim', ' Pick a goal to leave the event.')) : null, goalChips),
-      group('Auto-pick', 'gold', 'assets/icons/cdn-ability_77.png', null, unitCards, gearCards,
+      group('Auto-pick', 'gold', 'assets/icons/cdn-ability_77.png', null, unitCards, gearCards, raceRow,
         h('div.tctl-row.apk-go',
           h('button.btn.gold', { type: 'button', onclick: runAuto }, 'Auto-pick'),
           h('button.btn.sm', { type: 'button', disabled: st.gear === 'no' || !st.slots.some(Boolean) || null, onclick: () => runGear() }, 'Equip this party'),
+          h('button.btn.sm', { type: 'button', disabled: !st.slots.some(Boolean) || null, onclick() { save(); location.hash = `#/turns?u=${[...st.slots, st.friend?.auto ? null : st.friend].filter(Boolean).map(m => m.id).join(',')}&race=${planRace()}&gear=${st.slots.some(m => m && wearing(m)) ? 'team' : 'sig'}`; } }, 'Plan the turns'),
+          h('button.btn.sm', { type: 'button', disabled: !notInBox().length || null, title: 'Adds the party\'s units that My Box doesn\'t have, with the form, level and gear they have here', onclick: () => toBox(notInBox()) }, 'Add party to my box'),
           h('button.btn.sm.ghost', { type: 'button', disabled: !st.slots.some(wearing) || null, title: 'Takes off equipment, materia, espers and vision cards. Your own builds are kept.', onclick: () => unequip(st.slots.filter(Boolean)) }, 'Unequip this party'),
           h('button.btn.sm.ghost', { type: 'button', onclick() {
           const keep = { slots: st.slots.slice(), friend: st.friend };
@@ -688,16 +697,22 @@ export async function teamView() {
   }
   /* ---------- gear: the best set for each member's job (gearview.js) ---------- */
   let gearN = 0;
+  // Team Lab: the race the gear is chosen against
+  const evRaces = () => fightOf(fight()).races.filter(r => RACES.includes(r));
+  const gearFight = () => { const f = fightOf(fight()); return st.race == null ? f : { ...f, races: st.race ? [RACES[st.race - 1]] : [] }; };
+  const vsText = () => { const l = gearFight().races.filter(r => RACES.includes(r)); return l.length ? `against ${l.join(', ')}` : 'against any race'; };
+  // for the planner, which takes one race: the chosen one, else the event's when it has just one
+  const planRace = () => { const l = evRaces(); return st.race ?? (l.length === 1 ? RACES.indexOf(l[0]) + 1 : 0); };
   async function runGear({ only = null, quiet = false } = {}) {
     if (st.gear === 'no' && !only) return;
     const me = ++gearN, list = st.slots.filter(Boolean), needs = needsNow(), c = ctx(needs), was = list.map(m => [m, jclone(m.builds), m.b, m.job]);
     if (!list.length) return;
     const say = t => put(gearEl, h('p.tgear-w', { role: 'status' }, t));
     say('Choosing gear…');
-    const copyOf = m => m.cp || { f: formOfTier(m.tier) || m.u.maxRarity || m.u.rarity, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) };
+    const copyOf = m => m.cp || (/^NV/.test(m.tier) && m.u.maxRarity === 'NV+' ? { f: 'NV+', lv: 130, ex: +String(m.tier)[2] || 0, full: 1 } : null) || { f: formOfTier(m.tier) || m.u.maxRarity || m.u.rarity, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) };
     let got;
     try {
-      got = await pickGear(list, { mode: st.gear === 'own' ? 'own' : 'all', cap: capOn() ? CAP : null, rule: rule(), ctx: c, ev: fightOf(fight()), friend: st.friend, copyOf, onStep: (i, n, m) => { if (me === gearN) say(`Choosing gear: ${m.name} (${i + 1} of ${n})…`); } });
+      got = await pickGear(list, { mode: st.gear, lead: st.slots[st.lead ?? -1]?.id, cap: capOn() ? CAP : null, rule: rule(), ctx: c, ev: gearFight(), friend: st.friend, copyOf, onStep: (i, n, m) => { if (me === gearN) say(`Choosing gear: ${m.name} (${i + 1} of ${n})…`); } });
     } catch (e) { console.error(e); put(gearEl); toast('The gear could not be chosen.'); return; }
     if (me !== gearN) return; // asked again meanwhile
     for (const [m, g] of got) {
@@ -709,7 +724,7 @@ export async function teamView() {
       m.cp ??= copyOf(m); m.builds = [...l, g.build]; m.b = l.length; delete m.totals;
     }
     await draw();
-    if (!quiet) undoToast(`Gear chosen for ${got.size} unit${got.size === 1 ? '' : 's'}`, () => { for (const [m, b, i, j] of was) { m.builds = b; m.b = i; m.job = j; delete m.totals; } draw(); });
+    if (!quiet) undoToast(`Gear chosen for ${got.size} unit${got.size === 1 ? '' : 's'}, ${vsText()}`, () => { for (const [m, b, i, j] of was) { m.builds = b; m.b = i; m.job = j; delete m.totals; } draw(); });
   }
   // everything off: an empty build of its own, so the unit's other builds (in game, Auto-pick) stay to go back to (owner, 2026-12-18)
   const BARE = 'No gear', wearing = m => wears(m?.builds?.[m.b || 0]);
@@ -813,7 +828,8 @@ export async function teamView() {
         },
       };
       const { copyEditor } = await import('./boxunit.js');
-      const editor = await copyEditor(m.u.forms ? m.u : await load(unitFile(m.id)), target, { owned: ownedItems(), compact: true, outBy: capOn() ? CAP : null });
+      const file = m.u.forms ? m.u : await load(unitFile(m.id)); m.cp = spelledOut(m.cp, file); // Team Lab: a planned unit keeps its pots and enhancements when it is changed
+      const editor = await copyEditor(file, target, { owned: ownedItems(), compact: true, outBy: capOn() ? CAP : null });
       if (me !== sheetN) return; // another copy was picked while this one loaded
       const brings = h('details.tsheet-roles', h('summary', 'What it brings to a team'), h('div', h('p.dim.small', 'Reading its skills…')));
       brings.addEventListener('toggle', () => { if (brings.open) bringsList(cur()).then(n => put(brings.lastChild, n)); }, { once: true });
@@ -824,11 +840,11 @@ export async function teamView() {
     };
     const saveBtn = () => {
       const m = cur();
-      if (!m.ck) return null;
+      if (!m.ck) { const n = boxCopies(m.id).length; return h('button.btn.sm.gold', { type: 'button', title: 'Keeps this unit in My Box, with the form, level and gear it has here', async onclick() { const [k] = await toBox([m]); if (k) { drawSheet(); drawFoot(); } } }, n ? 'Add another copy to my box' : 'Add to my box'); }
       return h('button.btn.sm.gold', { type: 'button', onclick() {
         const nb = jclone(m.builds[m.b || 0]);
         updateCopy(m.ck, x => {
-          for (const k of ['f', 'fid', 'ex', 'lv', 'pots', 'doors']) { if (m.cp[k] != null) x[k] = jclone(m.cp[k]); else delete x[k]; }
+          for (const k of ['f', 'fid', 'ex', 'lv', 'pots', 'doors', 'enh']) { if (m.cp[k] != null) x[k] = jclone(m.cp[k]); else delete x[k]; }
           x.builds = buildsOf(x);
           const j = x.builds.findIndex(y => y.n === nb.n);
           if (j >= 0) x.builds[j] = nb; else x.builds.push(nb);
@@ -860,6 +876,20 @@ export async function teamView() {
     dlg.showModal();
     drawSheet();
   }
+  // Team Lab: party units into My Box, with the form, level and gear they have here. Each slot is linked to its new copy, so "Save to the unit" works.
+  async function toBox(list) {
+    const keys = [];
+    for (const m of list) {
+      const u = await load(unitFile(m.id)).catch(() => null), cp = spelledOut(m.cp || { f: formOfTier(m.tier) || m.u.rarity, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) }, u);
+      const key = addBoxCopy(m.id, { ...cp, builds: m.builds?.length ? m.builds : null, b: m.b || 0 });
+      if (!boxCopies(m.id).some(c => c.key === key)) { toast('This browser has no room to keep it'); break; }
+      m.cp = cp; m.builds = jclone(boxCopies(m.id).find(c => c.key === key).builds); m.b = m.b || 0; m.ck = key; m.src = 'box'; m.owned = true; keys.push([key, m]);
+    }
+    if (keys.length) { draw(); undoToast(`${keys.length > 1 ? `${keys.length} units` : keys[0][1].name} added to my box`, () => { for (const [k, m] of keys) { removeBoxCopy(k); if (m.ck === k) { delete m.ck; delete m.src; m.owned = ownedUnitIds().has(m.id); } } draw(); }); }
+    return keys.map(k => k[0]);
+  }
+  // the ones the box doesn't have yet: a unit that is in the party twice needs two copies
+  const notInBox = () => { const free = {}; for (const c of boxCopies()) free[c.uid] = (free[c.uid] || 0) + 1; const l = st.slots.filter(Boolean); for (const m of l) if (m.src === 'box' && m.ck) free[m.id]--; return l.filter(m => !m.ck && !(free[m.id]-- > 0)); };
   const levelCapOf = f => G.cfg.box?.levelCap?.[f] || 120;
   // what one unit brings: each role at Light or better, with the effect line behind it
   async function bringsList(m) {
@@ -973,7 +1003,7 @@ export async function teamView() {
       const q = input.value.trim();
       evQuery.q = q;
       const res = q ? search(idx.map(r => ({ id: r.id, name: r.title, words: [r.server, r.races, r.weak, r.labels] })), q).map(x => idx.find(r => r.id === x.entry.id)) : idx;
-      put(list, ...res.slice(0, 12).map(r => h('li', h('button.tevrow', { type: 'button', async onclick() { st.ev = r.id; st.d = null; await loadEvent(); draw(); } },
+      put(list, ...res.slice(0, 12).map(r => h('li', h('button.tevrow', { type: 'button', async onclick() { st.ev = r.id; st.d = null; st.race = null; await loadEvent(); draw(); } },
         bannerImg(artFor(r.id, r.banner), '', false, r.title),
         h('span.tev-rt', h('b', r.title), h('span.dim.small', [r.start ? fmt.date(r.start, true) : null, { JP: 'Japan', GL: 'Global', EO: 'Exvius Offline' }[r.server], r.bosses ? `${r.bosses} boss${r.bosses === 1 ? '' : 'es'}` : null, r.bonus ? `${r.bonus} bonus units` : null].filter(Boolean).join(' · ')), r.rule ? h('span.tp-no', 'Only some units can join') : null,
           h('span.tev-els', (r.weak ? r.weak.split(',') : []).map(e => img(elCfg(e).icon, `Weak to ${elCfg(e).label}`, { w: 20, h: 20, cls: 'elic' })), r.races ? h('span.dim.small', ` ${r.races.replace(/,/g, ', ')}`) : null))))),

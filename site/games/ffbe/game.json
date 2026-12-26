@@ -458,6 +458,12 @@
       "icon": "assets/icons/cdn-ability_92.png"
     },
     {
+      "route": "turns",
+      "label": "Turn planner",
+      "short": "Turns",
+      "icon": "assets/icons/cdn-ability_77.png"
+    },
+    {
       "route": "handbook",
       "label": "Handbook",
       "icon": "assets/icons/i292000100.webp"

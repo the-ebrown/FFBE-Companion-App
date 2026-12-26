@@ -75,7 +75,14 @@ export function whoFits(who, u, cats = new Set()) {
 }
 
 /* ---------- the other lines gear is chosen by ---------- */
-const RACES = ['Beasts', 'Avians', 'Aquatics', 'Demons', 'Humans', 'Machinas', 'Dragons', 'Fairies', 'Insects', 'Stones', 'Plants', 'Reapers'];
+export const RACES = ['Beasts', 'Avians', 'Aquatics', 'Demons', 'Humans', 'Machinas', 'Dragons', 'Fairies', 'Insects', 'Stones', 'Plants', 'Reapers'];
+// Team Lab: a line that raises the chain cap -> { chain, over (ignores the limit), cond } or null
+export function chainLine(t) {
+  let m = /^Increase maximum chain modifier by (\d+)%(?: when (.+))?$/.exec(t);
+  if (m) return { chain: +m[1], over: false, cond: m[2] || null };
+  m = /^Increase chain modifier cap \((\d+)%\)(?: when (.+?))?(; ignores parameter limit)?$/.exec(t);
+  return m ? { chain: +m[1], over: !!m[3], cond: m[2] === 'dual wielding' ? 'armed with two weapons' : m[2] || null } : null;
+}
 // -> { pct, boost, flat: 6 numbers; res: { el: n }; cond; two: the boost counts with two weapons; kp, km: { race: % }; lb; dw; evade; taunt; esper } or null
 export function readFx(t) {
   t = String(t).replace(/\s*\[Ignore parameter limit\]$/, '');
@@ -94,6 +101,7 @@ export function readFx(t) {
     if (!Object.keys(k).length) return null;
     return { cond: m[5] || null, ...(m[1] !== 'magic' ? { kp: k } : {}), ...(m[1] !== 'physical' ? { km: k } : {}) };
   }
+  if ((m = chainLine(t))) return m.over ? { cond: m.cond, chainX: m.chain } : { cond: m.cond, chain: m.chain };
   if ((m = /^Increase LB damage (?:by |\()(\d+)%\)?(?: when (.+))?$/.exec(t))) return { cond: m[2] || null, lb: +m[1] };
   if ((m = /^Enable unit to equip two one-handed (.+)$/.exec(t))) return { cond: null, dw: m[1] === 'weapons' ? ['any'] : m[1].split(/, | and /).map(x => x.trim().replace(/s$/, '').toLowerCase()) };
   if ((m = /^(\d+)% chance of evading physical attacks$/.exec(t)) || (m = /^Increase physical evasion \((\d+)%\)$/.exec(t))) return { cond: null, evade: +m[1] };
@@ -112,6 +120,7 @@ const moreMemo = new Map();
 export function readMore(t) { let x = moreMemo.get(t); if (x === undefined) moreMemo.set(t, x = more(String(t))); return x; }
 function more(t0) {
   const over = / \[Ignore parameter limit\]$/.test(t0), t = t0.replace(/ \[Ignore parameter limit\]$/, ''), w = / when (.+)$/.exec(t), cond = w ? w[1] : null, b = w ? t.slice(0, w.index) : t; let m;
+  const ch = chainLine(t0); if (ch) return [{ k: ch.over ? 'chainX' : 'chain', v: ch.chain, cond: ch.cond }];
   const one = (k, v, v2) => [{ k, v: +v, ...(v2 ? { v2: +v2 } : {}), cond }];
   if ((m = /^Increase LB gauge (?:by |\()(\d+)(?:-(\d+))?\)? per turn$/.exec(b))) return one('lbTurn', m[1], m[2]);
   if ((m = /^At the start of a battle(?:, on brave-shift)?(?: or when revived)?: increase LB gauge by (\d+)(?:-(\d+))? to caster$/.exec(t))) return [{ k: 'lbStart', v: +m[1], ...(m[2] ? { v2: +m[2] } : {}), cond: null }];

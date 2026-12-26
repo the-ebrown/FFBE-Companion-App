@@ -32,6 +32,9 @@ export function once(make) {
   };
 }
 
+// Team Lab: the passives that only work with the unit's own Trust reward on -> { unit id: [[skill names], [item keys]] }
+// and G.nostack, the passives that count once however many copies are worn: { item key: [passive names] }
+export const labGates = () => Promise.all([['gates', 'trust'], ['nostack', 'nostack']].map(([k, f]) => load(`data/lab/${f}.json`).then(t => { G[k] = t || {}; }).catch(() => { G[k] = {}; })));
 export async function bootGame() {
   const idx = await fetch('games/index.json', { cache: 'no-cache' }).then(r => r.json());
   const want = new URLSearchParams(location.search).get('game');

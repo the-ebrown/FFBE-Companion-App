@@ -15,7 +15,7 @@ import { nodesOn, boardGives, esperBoost, esperStat, unitShare } from './esperbo
 export const PASSIVE_CAP = 400, PASSIVE_CAP_PLUS = 600, BOOST_CAP = 400;
 export const passiveCap = f => (f === 'NV+' ? PASSIVE_CAP_PLUS : PASSIVE_CAP);
 // the limits of the battle bonuses (same wiki table); LB gauge in crystals a turn
-export const MORE_CAP = { lbTurn: 12, lbFill: 1000, lbDmg: 300, evadeP: 100, evadeM: 100, kill: 300, killOver: 50, ail: 100, mpCost: 80, jump: 800, evoke: 300 };
+export const MORE_CAP = { chain: 200, lbTurn: 12, lbFill: 1000, lbDmg: 300, evadeP: 100, evadeM: 100, kill: 300, killOver: 50, ail: 100, mpCost: 80, jump: 800, evoke: 300 };
 const WEAPON_SLOTS = ['1', '2'];
 const isShield = t => /shield/i.test(t || '');
 export { parseLine };
@@ -44,6 +44,7 @@ function skillOpen(s, copy, cap) {
 }
 // the unit's enhancements (from a save: [skill, node] pairs; the save map names each node [name, step])
 function enhancedEffects(u, copy, upMap) {
+  if (copy.full || copy.enh) return new Map((u.enhancements || []).filter(e => e.steps?.length).map(e => { const st = e.steps.at(-1); return [e.skill, { plus: st.plus, effects: st.effects || [] }]; })); // Team Lab: a planned unit is fully enhanced
   const by = new Map();
   for (const [, nid] of copy.up || []) { const x = upMap?.[nid]; if (x) by.set(x[0], Math.max(by.get(x[0]) || 0, x[1] || 0)); }
   const out = new Map();
@@ -60,7 +61,7 @@ export function unitLines(u, copy, cap, upMap) {
   for (const s of u.skills || []) {
     if (s.type !== 'Passive' || !skillOpen(s, { ...copy, lv }, cap)) continue;
     const e = enh.get(s.name);
-    for (const t of e?.effects || s.effects || []) lines.push({ src: e ? `${s.name} +${e.plus}` : s.name, kind: 'unit', t });
+    for (const t of e?.effects || s.effects || []) lines.push({ src: e ? `${s.name} +${e.plus}` : s.name, kind: 'unit', t, ...(G.gates?.[u.id]?.[0].includes(s.name) ? { gate: G.gates[u.id][1] } : {}) });
   }
   return lines;
 }
@@ -84,13 +85,16 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
   const facts = gearFacts(worn.map(({ slot, it }) => ({ slot, name: it.name, type: it.equip?.type || it.type, cat: it.category, twoHanded: !!it.equip?.twoHanded, el: it.equip?.stats?.element_inflict ? [].concat(it.equip.stats.element_inflict) : [] })));
   const mats = (b.mat || []).filter(Boolean).map(id => items.get('m' + id)).filter(Boolean);
 
-  const unfit = []; // bonuses on its gear and card that are not for this unit
+  const unfit = [], notStacked = []; // bonuses on its gear and card that are not for this unit
   // every passive line, with where it came from
   const lines = unitLines(u, copy, cap, upMap);
+  const tenets = new Set(), onceSeen = new Set(); // Team Lab: the same Clash of Wills Tenet counts once on a unit, and so does a passive the game marks as not stacking (data/lab/nostack.json)
   const itemLines = (it, kind) => {
     const out = [];
     for (const t of it.effects || []) if (!/^Grant '/.test(t)) out.push({ src: it.name, kind, t });
     for (const g of it.grants || []) if (g.type === 'Passive') {
+      if (/Tenet\+?$/.test(g.name)) { if (tenets.has(g.name)) continue; tenets.add(g.name); }
+      if (G.nostack?.[it.key]?.includes(g.name)) { if (onceSeen.has(g.name)) { notStacked.push({ src: `${it.name} (${g.name})`, text: 'a second copy of this passive does not stack' }); continue; } onceSeen.add(g.name); }
       const ok = reqOk(rules, g.req, u); // a bonus only some units get
       for (const t of g.effects || []) if (ok) out.push({ src: `${it.name} (${g.name})`, kind, t }); else if (parseLine(t)) unfit.push({ src: `${it.name} (${g.name})`, text: `${t} (${ok === false ? 'not for this unit' : 'only for a group the data doesn\'t name'})` });
     }
@@ -115,8 +119,10 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
   if (b.vc && vc) for (const l of vcLines(vc, vcLv)) { if (whoFits(l.who, u, cats)) lines.push({ src: l.src, kind: 'vc', t: l.t }); else if (parseLine(l.t)) unfit.push({ src: l.src, text: `[${l.who}] ${l.t} (not for this unit)` }); }
 
   const pct = Object.fromEntries(STATS.map(k => [k, []])), boost = Object.fromEntries(STATS.map(k => [k, []])), flat = Object.fromEntries(STATS.map(k => [k, []]));
-  const res = {}, notCounted = unfit, extra = { kill: {}, ail: {} }, addX = (o, k, x) => (o[k] ??= []).push(x);
+  const res = {}, notCounted = [...unfit, ...notStacked], extra = { kill: {}, ail: {} }, addX = (o, k, x) => (o[k] ??= []).push(x);
+  const wornKeys = new Set([...worn.map(w => 'e' + w.id), ...(b.mat || []).filter(Boolean).map(id => 'm' + id)]);
   for (const L of lines) {
+    if (L.gate && !L.gate.some(k => wornKeys.has(k))) { notCounted.push({ src: L.src, text: `${L.t} (needs this unit's Trust Master or Super Trust reward)` }); continue; }
     // what isn't one of the six stats: LB gauge, evasion, killers, ailments
     for (const x of readMore(L.t) || []) {
       const ok = condHolds(x.cond, facts);
@@ -161,7 +167,7 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
   const stats = {}, capped = { pct: [], boost: [] }, PCAP = passiveCap(copy.f);
   STATS.forEach((k, i) => {
     const parts = [];
-    const base = lin(f?.stats?.[k], lv, cap), pot = copy.pots?.[i] || 0, door = copy.doors?.[i] || 0, ex = exAdd[k] || 0;
+    const base = lin(f?.stats?.[k], lv, cap), pot = copy.pots?.[i] || (copy.full && !copy.pots ? u.pots?.[k] || 0 : 0), door = copy.doors?.[i] || (copy.full && !copy.doors ? Math.floor((u.pots?.[k] || 0) / 2) : 0), /* Team Lab: a planned unit has its pots and doors full */ ex = exAdd[k] || 0;
     parts.push({ kind: 'base', src: `Base at level ${lv}`, v: base });
     if (pot) parts.push({ kind: 'pot', src: 'Stat pots', v: pot });
     if (door) parts.push({ kind: 'door', src: 'Doors', v: door });
@@ -213,7 +219,7 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
 // only the highest counts. A killer line that ignores the limit may go 50% over it.
 function battleBonuses(x) {
   const out = {};
-  for (const k of ['lbTurn', 'lbStart', 'lbFill', 'lbDmg', 'evadeP', 'evadeM', 'mpTurn', 'mpCost', 'jump', 'evoke']) {
+  for (const k of ['chain', 'chainX', 'lbTurn', 'lbStart', 'lbFill', 'lbDmg', 'evadeP', 'evadeM', 'mpTurn', 'mpCost', 'jump', 'evoke']) {
     const l = x[k] || [], best = k === 'evadeM', sum = g => (best ? l.reduce((n, y) => Math.max(n, g(y)), 0) : l.reduce((n, y) => n + g(y), 0));
     out[k] = { total: sum(y => y.v), top: sum(y => y.v2 ?? y.v), cap: MORE_CAP[k] || null, parts: l, best };
   }

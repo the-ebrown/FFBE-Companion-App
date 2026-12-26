@@ -4,6 +4,8 @@
 // How a build is scored, by the job it is for:
 //   P physical damage: ATK² × killers × the fight's weaknesses × weapon variance. Two weapons hit once each, each without
 //     the other one's ATK (FFBE Wiki, Mechanics), except when the unit's damage is its Limit Burst, which hits once.
+//   Team Lab (2026-12-24): P and M also count the chain cap (4x, +2x from passives, more where a passive ignores the limit), the
+//     weapon-type debuffs and the ATK, MAG and LB buffs the party brings, and the average roll of both weapons.
 //   M magic damage: total MAG² × killers (no weapon variance: FFBE Wiki, Mechanics).   H healing: SPR ½ + MAG ⅒.   T / W a tank for physical / magic hits: HP × DEF or
 //     HP × SPR, and resistance to the elements the boss uses.   S support: HP, DEF, SPR and MP, to keep standing.
 // Every job also counts a little HP, DEF and SPR, so equal damage goes to the sturdier build.
@@ -19,15 +21,16 @@ const HEAD = new Set(['Hat', 'Helm']), BODY = new Set(['Cloth Armor', 'Light Arm
 // fx: data/gear-fx.json, gear: data/gear.json, items: data/items.json, vcs: data/visioncards.json, espers: [file]
 export function readPool({ fx, gear, items, vcs, espers }) {
   const L = fx.L.map(readFx), only = new Map(), at = x => { if (!Array.isArray(x)) return L[x]; const k = x.join(); if (!only.has(k)) only.set(k, { ...L[x[0]], req: fx.R[x[1]] }); return only.get(k); }, nameOf = k => items.rows[k]?.[0] || '';
-  const out = { e: [], m: [], v: [], s: [] };
+  const out = { e: [], m: [], x: [], v: [], s: [] }, EX = new Set(fx.X || []);
   for (const [id, [type, lines, el, vr, how]] of Object.entries(fx.e)) {
     const g = gear.e[id]; if (!g) continue;
-    out.e.push({ k: 'e', id, type, name: nameOf('e' + id), th: !!g[6], req: g[7], st: g.slice(0, 6), fx: lines.map(at), el: el ? el.split(',') : [], vr: vr || 1, how,
+    const N = fx.N?.['e' + id]; // Team Lab: the lines of a passive that counts once
+    out.e.push({ k: 'e', id, type, ns: N ? lines.map((_, i) => N[i] || null) : null, ten: /Celestite .* of Will\+?$/.test(nameOf('e' + id)), name: nameOf('e' + id), th: !!g[6], req: g[7], st: g.slice(0, 6), fx: lines.map(at), el: el ? el.split(',') : [], vr: vr || 1, how,
       at: SHIELD.has(type) ? 'shield' : HEAD.has(type) ? 'head' : BODY.has(type) ? 'body' : type === 'Accessory' ? 'acc' : 'weapon' });
   }
   for (const [id, [lines, how, lim]] of Object.entries(fx.m)) {
     const g = gear.m[id]; if (!g || !lines.length) continue; // a materia that only grants an ability is the player's call
-    out.m.push({ k: 'm', id, at: 'mat', type: 'Materia', name: nameOf('m' + id), req: g[1], uq: g[0] || lim ? (lim ? `g${lim}` : id) : null, st: null, fx: lines.map(at), el: [], how });
+    (EX.has(id) ? out.x : out.m).push({ k: 'm', id, at: 'mat', type: 'Materia', ns: fx.N?.['m' + id] ? lines.map((_, i) => fx.N['m' + id][i] || null) : null, name: nameOf('m' + id), req: g[1], uq: g[0] || lim ? (lim ? `g${lim}` : id) : null, st: null, fx: lines.map(at), el: [], how });
   }
   for (const [id, [st, lines, how]] of Object.entries(fx.v)) out.v.push({ k: 'v', id, at: 'vc', type: 'Vision card', name: vcs.rows[id]?.[0] || '', st, vfx: lines.map(([i, w]) => [L[i], w < 0 ? null : fx.W[w]]), el: [], how });
   for (const e of espers) out.s.push(e);
@@ -44,6 +47,7 @@ export function evalGear(U, sel, out) {
   for (let i = 2; i < 6; i++) if (sel[i]) items.push(sel[i]);
   const facts = { weapons, shield: w2?.at === 'shield', items };
   const pct = [0, 0, 0, 0, 0, 0], one = [0, 0, 0, 0, 0, 0], two = [0, 0, 0, 0, 0, 0], flat = [0, 0, 0, 0, 0, 0], E = [0, 0, 0, 0, 0, 0], races = U.boss.races, kp = {}, km = {}, res = {};
+  let chain = 0, chainX = 0;
   let lb = 0, evade = 0, taunt = 0, dw = null, more = 0;
   const add = f => {
     if (!f || (f.req && !mayU(U, f.req)) || (f.cond && condTest(f.cond)(facts) !== true)) return;
@@ -54,32 +58,50 @@ export function evalGear(U, sel, out) {
     if (f.km) for (const r of races) if (f.km[r]) km[r] = (km[r] || 0) + f.km[r];
     if (f.res) for (const e in f.res) res[e] = (res[e] || 0) + f.res[e];
     if (f.lb) lb += f.lb;
+    if (f.chain) chain += f.chain;
+    if (f.chainX) chainX += f.chainX;
     if (f.evade) evade += f.evade;
     if (f.taunt) taunt += f.taunt;
     if (f.dw) dw = dw ? [...dw, ...f.dw] : f.dw;
     if (f.esper && sel[7] && (!f.esper[0] || f.esper[0].toLowerCase() === sel[7].name.toLowerCase())) more += f.esper[1];
   };
   for (const f of U.fx) add(f);
-  for (const x of items) { for (let i = 0; i < 6; i++) E[i] += x.st[i]; for (const f of x.fx) add(f); }
-  for (let i = 8; i < sel.length; i++) if (sel[i]) for (const f of sel[i].fx) add(f);
+  if (U.gate && sel.some(x => x && U.gate.keys.has(x.k + x.id))) for (const f of U.gate.fx) add(f);
+  const tens = new Set(); let once = null; // one of each Tenet counts, and one of each passive the game marks as not stacking
+  const dupe = (x, i) => { const n = x.ns?.[i]; if (!n) return false; const k = `${n}#${i}`; if ((once ??= new Map()).has(n) && once.get(n) !== x) return true; if (once.get(n) === x && (once.get(k) || 0) >= 1) return true; once.set(n, x); once.set(k, 1); return false; };
+  for (const x of items) { for (let i = 0; i < 6; i++) E[i] += x.st[i]; for (let j = 0; j < x.fx.length; j++) { const f = x.fx[j]; if (x.ten) { if (tens.has(f)) continue; tens.add(f); } if (x.ns && dupe(x, j)) continue; add(f); } }
+  for (let i = 8; i < sel.length; i++) if (sel[i]) for (let j = 0; j < sel[i].fx.length; j++) if (!(sel[i].ns && dupe(sel[i], j))) add(sel[i].fx[j]);
   const v = sel[6], s = sel[7];
   if (v) for (const [f, w] of v.vfx) if (!w || whoFitsU(U, w)) add(f);
   if (s) for (const f of s.fx) add(f);
   if (weapons.length === 2 && (w1.th || w2.th || !dw || !(dw.includes('any') || (dw.includes(w1.type.toLowerCase()) && dw.includes(w2.type.toLowerCase()))))) return -1e9;
   const T = [0, 0, 0, 0, 0, 0];
   for (let i = 0; i < 6; i++) T[i] = Math.max(1, U.B[i] * (1 + Math.min(U.cap || 400, pct[i]) / 100) + E[i] * (1 + (Math.min(CAP_ONE, one[i]) + Math.min(CAP_TWO, two[i])) / 100) + flat[i] + (v ? v.st[i] : 0) + (s ? Math.floor(s.st[i] * (100 + more) / 10000) : 0));
-  if (out) { out.T = T; out.pct = pct; out.kp = kp; out.km = km; out.lb = lb; out.evade = evade; }
+  const cap = 4 + Math.min(200, chain) / 100 + chainX / 100, pb = U.pb || {}, wimp = weapons.length && U.wimp ? 1 + Math.min(...weapons.map(w => U.wimp[w.type.toLowerCase()] || 0)) / 100 : 1;
+  const lbx = (U.dw2 ? 0.15 : 1) * (Math.min(CAP_LB, lb) + (pb.lb || 0)) / 100, vr = weapons.length === 2 ? (w1.vr + w2.vr) / 2 : w1 ? w1.vr : 1;
+  if (out) { out.chain = cap; out.wimp = wimp; out.vr = vr; out.T = T; out.pct = pct; out.kp = kp; out.km = km; out.lb = lb; out.evade = evade; }
   const ln = Math.log, kill = k => (races.length ? 1 + races.reduce((n, r) => n + Math.min(CAP_KILL, k[r] || 0), 0) / races.length / 100 : 1);
   const sturdy = 0.1 * ln(T[HP]) + 0.05 * ln(T[DEF]) + 0.05 * ln(T[SPR]);
+  // Team Lab, prepared sets: the turn simulator's own formula, with the buffs up when the unit fires (tools/lab-sets.mjs)
+  if (U.goal) {
+    const g = U.goal, i = U.job === 'M' ? MAG : ATK, k = U.job === 'M' ? km : kp, imp = weapons.length ? Math.min(...weapons.map(w => g.imp[w.type.toLowerCase()] || 0)) : 0;
+    const cc = Math.min(8, Math.max(4, cap)) - 4, ci = Math.min(3, Math.floor(cc)), ch = g.at[ci] + (g.at[ci + 1] - g.at[ci]) * (cc - ci); // the chain this cap really reaches
+    const d = (T[i] + g.stat) ** 2 * vr * ch * (1 + (Math.min(CAP_LB, lb) + g.lb) / 100) * (1 + imp / 100) * races.reduce((n, r) => n + 1 + (Math.min(CAP_KILL, k[r] || 0) + (g.kill[r] || 0)) / 100, 0) / Math.max(1, races.length);
+    if (out) out.dmg = d;
+    return ln(d) + 0.1 * sturdy + 0.01 * ln(T[MP]);
+  }
   switch (U.job) {
     case 'P': {
       const els = new Set(U.els); for (const x of [w1, w2]) if (x) for (const e of x.el) els.add(e);
       let f = 1; if (els.size) { let n = 0; for (const e of els) n += Math.min(100, U.boss.res[e] || 0) - (U.imp[e] || 0); f = Math.max(0.05, 1 - n / els.size / 100); }
-      let a = T[ATK] * T[ATK];
-      if (weapons.length === 2 && U.dw2) { const b = 1 + (Math.min(CAP_ONE, one[ATK]) + Math.min(CAP_TWO, two[ATK])) / 100; a = (T[ATK] - w2.st[ATK] * b) ** 2 + (T[ATK] - w1.st[ATK] * b) ** 2; }
-      return ln(a * kill(kp) * f * (w1 ? w1.vr : 1) * (1 + (U.dw2 ? 0.15 : 1) * Math.min(CAP_LB, lb) / 100)) + sturdy;
+      const A = T[ATK] + U.B[ATK] * (pb.atk || 0) / 100;
+      let a = A * A;
+      if (weapons.length === 2 && U.dw2) { const b = 1 + (Math.min(CAP_ONE, one[ATK]) + Math.min(CAP_TWO, two[ATK])) / 100; a = (A - w2.st[ATK] * b) ** 2 + (A - w1.st[ATK] * b) ** 2; }
+      const d = a * kill(kp) * f * vr * cap * wimp * (1 + lbx);
+      if (out) out.dmg = d;
+      return ln(d) + sturdy;
     }
-    case 'M': return ln(T[MAG] * T[MAG] * kill(km) * (1 + (U.dw2 ? 0.15 : 1) * Math.min(CAP_LB, lb) / 100)) + sturdy + 0.03 * ln(T[MP]);
+    case 'M': { const d = (T[MAG] + U.B[MAG] * (pb.mag || 0) / 100) ** 2 * kill(km) * cap * wimp * (1 + lbx); if (out) out.dmg = d; return ln(d) + sturdy + 0.03 * ln(T[MP]); }
     case 'H': return 1.2 * ln(T[SPR] * 0.5 + T[MAG] * 0.1) + 0.45 * ln(T[HP]) + 0.2 * ln(T[DEF]) + 0.15 * ln(T[MP]);
     case 'T': case 'W': {
       const main = U.job === 'T' ? DEF : SPR, off = U.job === 'T' ? SPR : DEF;
@@ -102,7 +124,7 @@ export async function bestGear(U, lists, left, nMat) {
   let turn = performance.now();
   const rest = async () => { if (performance.now() - turn > 40) { await new Promise(r => setTimeout(r)); turn = performance.now(); } };
   const n = SLOT.mat + nMat, order = [...Array(n).keys()];
-  const listFor = (L, i) => (i === 0 ? L.weapon : i === 1 ? L.off : i === 2 ? L.head : i === 3 ? L.body : i < 6 ? L.acc : i === 6 ? L.vc : i === 7 ? L.es : L.mat);
+  const listFor = (L, i) => (i === 0 ? L.weapon : i === 1 ? L.off : i === 2 ? L.head : i === 3 ? L.body : i < 6 ? L.acc : i === 6 ? L.vc : i === 7 ? L.es : U.ex && i === n - 1 ? L.ex : L.mat);
   const fits = (sel, i, x) => { let same = 0; for (let j = 0; j < n; j++) { const y = sel[j]; if (j === i || !y) continue; if (y === x) same++; else if (x.uq && y.uq === x.uq) return false; } return !(same && x.uq) && same < left(x); };
   const tryAll = (sel, i, list, v0) => { // the best piece for one slot, all others as they are
     const was = sel[i]; let best = was, bv = v0, drop = false;
@@ -127,7 +149,7 @@ export async function bestGear(U, lists, left, nMat) {
   const rank = (sel, i, list, k) => { const was = sel[i], r = []; for (const x of list) { if (!fits(sel, i, x)) continue; sel[i] = x; r.push([evalGear(U, sel), x]); } sel[i] = was; return r.sort((a, b) => b[0] - a[0]).slice(0, k).map(x => x[1]); };
   // the pieces worth looking at, given the weapons held
   const short = (sel, k) => ({ weapon: rank(noOff(sel), 0, free.weapon, k), off: [...rank(sel, 1, free.shield, 6), ...(sel[1] && sel[1].at !== 'shield' ? rank(sel, 1, oneHand, k) : [])],
-    head: rank(sel, 2, free.head, k), body: rank(sel, 3, free.body, k), acc: rank(sel, 4, free.acc, k), vc: rank(sel, 6, free.vc, k), es: free.es, mat: nMat ? rank(sel, 8, free.mat, k) : [] });
+    head: rank(sel, 2, free.head, k), body: rank(sel, 3, free.body, k), acc: rank(sel, 4, free.acc, k), vc: rank(sel, 6, free.vc, k), es: free.es, ex: free.ex || [], mat: nMat ? rank(sel, 8, free.mat, k) : [] });
   const oneHand = free.weapon.filter(x => !x.th);
 
   const starts = [];
@@ -185,7 +207,38 @@ export async function bestGear(U, lists, left, nMat) {
     if (top.v <= was + 1e-9) break;
     top.v = climb(s, { ...free, off: [...free.shield, ...oneHand] }, 2);
   }
-  return { sel: top.s, score: top.v };
+  let more = {};
+  if (U.job === 'P' || U.job === 'M') { more = await runnersUp(); const w = more.weapons[0]; if (w?.d > .5 && evalGear(U, w.sel) > top.v) { top = { s: w.sel, v: evalGear(U, w.sel) }; more = await runnersUp(); } } // the search missed a better weapon: take it
+  return { sel: top.s, score: top.v, ...more };
+
+  // Team Lab: what else would work. weapons: the best set around every other kind of weapon; slots: the next pieces for each slot,
+  // the rest as chosen. d: damage against the chosen set, in %
+  async function runnersUp() {
+    const best = {}; evalGear(U, top.s, best);
+    const rel = s => { const o = {}; return evalGear(U, s, o) > -1e8 ? (o.dmg / best.dmg - 1) * 100 : null; };
+    const names = s => [s[0], s[1]?.at === 'shield' ? null : s[1]].filter(Boolean), seen = new Set([names(top.s).map(x => x.id).sort().join()]), weapons = [];
+    for (const key of new Set(single.map(x => `${x.type}|${x.th ? 2 : 1}`))) {
+      const [type, th] = key.split('|'), kind = single.filter(x => x.type === type && (x.th ? '2' : '1') === th).slice(0, 10);
+      const from = [top.s.slice()]; // two of the kind if the set can hold two, and one alone
+      if (th === '1' && top.s[1] && top.s[1].at !== 'shield') { from[0][0] = kind[0]; from[0][1] = left(kind[0]) > 1 ? kind[0] : kind[1] || null; } else { from[0][0] = kind[0]; from[0][1] = null; }
+      if (th === '1' && own.length && !from[0][1]) { const s = top.s.slice(); s[0] = kind[0]; s[1] = left(kind[0]) > 1 ? kind[0] : kind[1] || null; from.push(s); }
+      let win = null;
+      for (const s of from) {
+        if (!(evalGear(U, s) > -1e8)) continue;
+        const two = s[1] && s[1].at !== 'shield', L = { ...short(s, 14), weapon: kind, off: two ? kind : [] };
+        const v = climb(s, L, 3); await rest();
+        if (!win || v > win.v) win = { s, v };
+      }
+      if (!win) continue;
+      const w = names(win.s), id = w.map(x => x.id).sort().join(); if (seen.has(id)) continue; seen.add(id);
+      weapons.push({ w: w.map(x => x.id), names: w.map(x => x.name), type, d: rel(win.s), sel: win.s });
+    }
+    weapons.sort((a, b) => b.d - a.d);
+    const alts = {};
+    for (const i of order) { if (!top.s[i] || i === 7) continue;
+      alts[i] = rank(top.s, i, i === 1 ? (top.s[1].at === 'shield' ? free.shield : oneHand) : listFor(free, i), 4).filter(x => x !== top.s[i]).slice(0, 2).map(x => { const s = top.s.slice(); s[i] = x; return { k: x.k, id: x.id, name: x.name, d: rel(s) }; }).filter(x => x.d != null); }
+    return { weapons: weapons.slice(0, 5), alts, facts: best };
+  }
 }
 
 /* ---------- an empty left hand, explained (asked 2026-12-18: "is it that I don't have a shield or a weapon for it?") ---------- */

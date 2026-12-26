@@ -6,7 +6,7 @@
 // Every copy has named builds: { n: name, eq: { slot 1-6: equipment id }, mat: [materia ids], en: { slot 1-2:
 // [up to 3 weapon enhancement ids] }, seq / smat / sen (the Brave Shift set), es: { id, r: rank, lv, board: true (every node) | 'save' (as learned in the save) | 'plan' (the plan on the esper's page) }, vc: vision card id, vclv }. b is the build in use.
 // Keys: "s:<iid>" for a save copy, "b:<id>" for an app copy.
-import { store } from './core.js';
+import { store, STATS } from './core.js';
 import { readBox, writeBox } from './box.js';
 import { readAccount } from './save.js';
 import { scoped } from './offline.js';
@@ -15,7 +15,7 @@ const EDITS = () => scoped('save.edits');
 const readEdits = () => store.get(EDITS(), {}) || {};
 const writeEdits = e => { store.set(EDITS(), e); dispatchEvent(new CustomEvent('box-change')); };
 const clone = x => (x == null ? x : JSON.parse(JSON.stringify(x)));
-const DETAIL = ['f', 'fid', 'ex', 'lv', 'lb', 'pots', 'doors', 'builds', 'b'];
+const DETAIL = ['f', 'fid', 'ex', 'lv', 'lb', 'pots', 'doors', 'enh', 'builds', 'b'];
 
 /* ---------- builds ---------- */
 export const emptyBuild = (n = 'Build 1') => ({ n });
@@ -122,11 +122,18 @@ export const editedCount = () => Object.keys(readEdits()).length;
 /* ---------- app box: add, remove, and copies from the save ---------- */
 export function addBoxCopy(uid, c) {
   const b = ensureIds(readBox());
-  const copy = { id: newId(), f: c.f, ...Object.fromEntries(['fid', 'ex', 'lv', 'lb', 'pots', 'doors', 'up', 'from'].filter(k => c[k] != null).map(k => [k, clone(c[k])])), builds: clone(c.builds || [emptyBuild()]), b: c.b || 0 };
+  const copy = { id: newId(), f: c.f, ...Object.fromEntries(['fid', 'ex', 'lv', 'lb', 'pots', 'doors', 'up', 'enh', 'from'].filter(k => c[k] != null).map(k => [k, clone(c[k])])), builds: clone(c.builds || [emptyBuild()]), b: c.b || 0 };
   (b.units[uid] ??= []).push(copy);
   b.added[`u:${uid}`] ??= Date.now();
   writeBox(b);
   return `b:${copy.id}`;
+}
+// Team Lab: a planned unit ("full": pots, doors and enhancements all done) written out as a copy keeps it
+export function spelledOut(cp, u) {
+  const c = clone(cp) || {}; if (!c.full) return c;
+  delete c.full; c.enh = 1;
+  if (u?.pots) { c.pots ??= STATS.map(k => u.pots[k] || 0); c.doors ??= STATS.map(k => Math.floor((u.pots[k] || 0) / 2)); }
+  return c;
 }
 export function removeBoxCopy(key) {
   const b = readBox(), id = key.slice(2);
