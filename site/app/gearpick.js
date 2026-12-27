@@ -76,7 +76,7 @@ export function evalGear(U, sel, out) {
   if (s) for (const f of s.fx) add(f);
   if (weapons.length === 2 && (w1.th || w2.th || !dw || !(dw.includes('any') || (dw.includes(w1.type.toLowerCase()) && dw.includes(w2.type.toLowerCase()))))) return -1e9;
   const T = [0, 0, 0, 0, 0, 0];
-  for (let i = 0; i < 6; i++) T[i] = Math.max(1, U.B[i] * (1 + Math.min(U.cap || 400, pct[i]) / 100) + E[i] * (1 + (Math.min(CAP_ONE, one[i]) + Math.min(CAP_TWO, two[i])) / 100) + flat[i] + (v ? v.st[i] : 0) + (s ? Math.floor(s.st[i] * (100 + more) / 10000) : 0));
+  for (let i = 0; i < 6; i++) T[i] = Math.max(1, (U.B[i] + (v ? v.st[i] : 0)) * (1 + Math.min(U.cap || 400, pct[i]) / 100) + E[i] * (1 + (Math.min(CAP_ONE, one[i]) + Math.min(CAP_TWO, two[i])) / 100) + flat[i] + (s ? Math.floor(s.st[i] * (100 + more) / 10000) : 0));
   const cap = 4 + Math.min(200, chain) / 100 + chainX / 100, pb = U.pb || {}, wimp = weapons.length && U.wimp ? 1 + Math.min(...weapons.map(w => U.wimp[w.type.toLowerCase()] || 0)) / 100 : 1;
   const lbx = (U.dw2 ? 0.15 : 1) * (Math.min(CAP_LB, lb) + (pb.lb || 0)) / 100, vr = weapons.length === 2 ? (w1.vr + w2.vr) / 2 : w1 ? w1.vr : 1;
   if (out) { out.chain = cap; out.wimp = wimp; out.vr = vr; out.T = T; out.pct = pct; out.kp = kp; out.km = km; out.lb = lb; out.evade = evade; }

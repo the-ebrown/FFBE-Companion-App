@@ -57,7 +57,7 @@ export async function turnsView(_, q) {
   st.lead = !fresh && K.units[last.lead] ? last.lead : null; st.jobs = fresh ? {} : Object.fromEntries(Object.entries(last.jobs || {}).filter(([u, j]) => K.units[u] && j && JOB[j]));
 
   const goal = () => ({ burst: st.burst, jobs: Object.fromEntries(st.order.filter(u => st.jobs[u]).map(u => [u, st.jobs[u]])) }), leads = () => leadOf(KL, lead(), st.order, catOf);
-  const GEARV = 1; // goes up when the picker or its data changes, so old picks aren't used again
+  const GEARV = 2; // goes up when the picker or its data changes, so old picks aren't used again
   let pickN = 0, waiting = false, plan = null, gear = {}, out = null, notes = [], busy = null, undo = [], teamGear = {};
   // the leader you chose, else the one whose leader skill does the most for this party
   const bestLead = leadsBy(K, (l, o) => leadOf(KL, l, o, catOf)), leadIn = order => (order.includes(st.lead) ? st.lead : bestLead(order).lead), lead = () => leadIn(st.order);
@@ -99,7 +99,7 @@ export async function turnsView(_, q) {
   }
   async function useGear() {
     notes = []; gear = {}; const me = ++pickN;
-    const r = await gearFor(st.order, st.jobs, lead(), { go: () => me === pickN, say: (u, i, n) => { if (!waiting) { waiting = true; draw(); } live.textContent = `Choosing gear for ${SHORT[u]}${n > 1 ? ` (${i + 1} of ${n})` : ''}…`; } });
+    const r = await gearFor(st.order, st.jobs, lead(), { go: () => me === pickN, say: (u, i, n) => { if (!waiting) { waiting = true; draw(); } live.textContent = `Choosing gear for ${SHORT[u]}${n > 1 ? ` (${i + 1} of ${n})` : ''}. This takes a few seconds a unit, the first time only…`; } });
     if (me !== pickN || !r) return false;
     if (waiting) live.textContent = ''; waiting = false; teamGear = r.team;
     const lack = st.order.filter(u => !r.got[u]); if (lack.length) { notes.push(`No gear could be picked for ${lack.map(u => SHORT[u]).join(', ')}.`); return false; }
@@ -332,8 +332,9 @@ export async function turnsView(_, q) {
     show(); document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); dlg.showModal();
   }
 
-  await refresh();
-  if (skipped.length) { const names = skipped.map(id => ui.rows[id]?.[0] || id); notes.push(`Not in the planner: ${names.join(', ')}. It knows Neo Vision+ units only.`); drawSet(); }
+  // the page stands at once; gear (seconds a unit, the first time) and turns fill in as they are ready
+  waiting = true; live.textContent = 'Getting the gear ready…'; draw();
+  refresh().then(() => { if (skipped.length) { const names = skipped.map(id => ui.rows[id]?.[0] || id); notes.push(`Not in the planner: ${names.join(', ')}. It knows Neo Vision+ units only.`); drawSet(); } }).catch(e => { console.error(e); waiting = false; notes.push('The plan could not be made. Reload the page to try again.'); draw(); });
   const sec = (id, title, tone, ...kids) => h('section.lab-sec', { id }, h('h2.sh', { style: { '--tone': `var(--t-${tone})` } }, title), ...kids);
   return h('div.page.labpage', h('h1.page-title', 'Turn planner'), h('p.dim', 'Set up, burst together, recover, burst again. Every unit is taken as NV+, level 130, EX+3, with its LB full on turn 1.'),
     jumpBar([['l-party', 'Party'], ['l-damage', 'Damage'], ['l-ready', 'Strengths'], ['l-turns', 'Turn by turn'], PU ? ['l-pull', 'What to pull'] : null, ['l-gear', 'Gear'], ['l-how', 'How it counts']].filter(Boolean)),

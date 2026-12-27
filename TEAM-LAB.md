@@ -14,6 +14,7 @@ planner and a gear picker that counts more of what makes a limit burst hit hard.
 - The bonus that needs a unit's own TMR or STMR only counts when one is worn. (577 Neo Vision units; 142 whose names differ still count it always.)
 - A planned Neo Vision unit is NV+, level 130, fully enhanced, with pots and doors full. It was plain NV with a 400% cap.
 - The fifth materia slot takes EX Abilities only, and the same Tenet counts once.
+- Passive % counts on the vision card's stats too. Settled 2026-12-27 from the game's own stats page (Fina with She Who Harbors Darkness, ATK 170 and MAG 170): ATK +380% gave 1,597 and MAG +600% gave 5,788, more than the unit alone can reach with every pot and door full (1,204 and 5,022). `tools/lab-restat.mjs` works out the prepared sets' numbers again after such a change; `units-gear.json` (only for the deep search's quick rounds) still has the older ones.
 - Clash of Wills gear is its own choice, "Best + Clash of Wills".
 - Neo Vision units are geared for their limit burst. Each card lists other weapons and the next best piece for each slot, with the difference in damage.
 - Killers: "Boss race" in the Team Builder (the event's own, any race, or one race) goes with the party to and from the Turn planner.
@@ -55,7 +56,6 @@ Changes to the companion's own files are marked `Team Lab`.
 ## Not settled: check in game
 - The damage is worked out from skill data, not measured. Compare plans with it; don't expect the exact number.
 - Rain & Lasswell's LB refill: five turns in the game files, three on the companion's unit page.
-- Whether passive % also applies to vision card stats. The page adds them flat everywhere. If the game multiplies them, real ATK is about 10% higher.
 - Soul Blood reaching a sixth unit, and event rules on who can join.
 - Damage of moves other than limit bursts isn't counted.
 - MP counts EX+3, pots and doors as full. Where no legal move fits a slot it stays empty, and the page lists it under Weak spots.

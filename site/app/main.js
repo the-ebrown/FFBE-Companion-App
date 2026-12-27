@@ -300,7 +300,8 @@ async function start() {
   addEventListener('hashchange', () => SV.refreshSave());
   // installable app + offline reading (sw.js); not on file:// or where the browser has no service workers
   // (the Android app has every file inside it already, so it skips this)
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.AndroidBridge) navigator.serviceWorker.register(ownScript('sw.js')).catch(() => {});
+  // (Team Lab: nor on this computer, where sw.js takes an earlier one away)
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !['localhost', '127.0.0.1'].includes(location.hostname) && !window.AndroidBridge) navigator.serviceWorker.register(ownScript('sw.js')).catch(() => {});
 }
 
 start().catch(e => {

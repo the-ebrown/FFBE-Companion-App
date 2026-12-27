@@ -179,7 +179,7 @@ export function compute({ u, f, copy, build, cap, items, esper, vc, upMap, cats,
     const pUse = Math.min(PCAP, pSum);
     if (pSum > PCAP) capped.pct.push(k);
     const pScale = pSum ? pUse / pSum : 0;
-    for (const x of pct[k]) parts.push({ kind: 'passive', from: x.kind, src: x.src, pct: x.pct, v: Math.round(B * x.pct / 100 * pScale) });
+    for (const x of pct[k]) parts.push({ kind: 'passive', from: x.kind, src: x.src, pct: x.pct, v: Math.round((B + (vcs?.out[k] || 0)) * x.pct / 100 * pScale) }); // Team Lab: of the vision card's stats too, as the game's own stats page shows (2026-12-27: Fina, ATK 380% = 1,597)
     // equipment: each item's flat stat (a minus shown as one)
     let E = 0;
     for (const { slot, it } of worn) { const v = +it.equip?.stats?.[k] || 0; if (v) { E += v; parts.push({ kind: 'gear', src: it.name, slot, v }); } }

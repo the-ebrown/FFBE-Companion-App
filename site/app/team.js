@@ -72,6 +72,10 @@ function member(D, id, tier, o = {}) {
 // a party member from one of the reader's copies (save or My box): the slot keeps the copy's key and its own working
 // copy of the details and builds, so changes made in the Team Builder stay with the team until saved to the unit
 const DETAIL = ['f', 'fid', 'ex', 'lv', 'lb', 'pots', 'doors', 'up', 'enh'];
+// Team Lab: the copy a planned unit stands for. A Neo Vision+ unit is taken as fully raised (level, pots, doors, enhancements), wherever it was added
+const planCopy = m => (/^NV/.test(m.tier) && m.u.maxRarity === 'NV+' ? { f: 'NV+', lv: 130, ex: +String(m.tier)[2] || 0, full: 1 } : { f: formOfTier(m.tier) || m.u.maxRarity || m.u.rarity, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) });
+// plans kept before 2026-12-27 could be a bare { f, ex }: nothing about them was chosen, so they are fully raised like the rest
+const bareCopy = cp => cp?.f === 'NV+' && Object.keys(cp).every(k => k === 'f' || k === 'ex');
 const jclone = x => (x == null ? x : JSON.parse(JSON.stringify(x)));
 function fromCopy(D, c, o = {}) {
   const profs = D.profiles(c.uid);
@@ -131,7 +135,7 @@ export async function teamView() {
   const owned = ownedUnitIds();
   // each slot's copy and build, kept beside the address (the address holds only unit and tier)
   const loadout = store.get(scoped('team.loadout'), []) || [];
-  const restore = (m, L) => { if (m && L && L.id === m.id) Object.assign(m, { src: L.src, ck: L.ck, cp: L.cp, builds: L.builds, b: L.b || 0, job: L.builds?.[L.b || 0]?.job }); };
+  const restore = (m, L) => { if (m && L && L.id === m.id) Object.assign(m, { src: L.src, ck: L.ck, cp: L.cp, builds: L.builds, b: L.b || 0, job: L.builds?.[L.b || 0]?.job }); if (m && !m.ck && bareCopy(m.cp)) m.cp = planCopy(m); };
   st.slots.forEach((m, i) => restore(m, loadout[i]));
   restore(st.friend, loadout[T.slots]);
   for (const m of st.slots) if (m) m.owned = owned.has(m.id);
@@ -473,7 +477,7 @@ export async function teamView() {
   }
   // a member's stats from its copy and build (stats.js), cached on the member until either changes
   async function memberStats(m, u) {
-    const copy = m.cp || { f: !m.tier || m.tier === 'all' ? u.forms?.at(-1)?.label : String(m.tier).startsWith('NV') ? 'NV' : `${m.tier}★`, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) };
+    const copy = m.cp || (/^NV/.test(m.tier) && m.u.maxRarity === 'NV+' ? planCopy(m) : null) || { f: !m.tier || m.tier === 'all' ? u.forms?.at(-1)?.label : String(m.tier).startsWith('NV') ? 'NV' : `${m.tier}★`, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) };
     const build = m.builds?.[m.b || 0] || {};
     const sig = JSON.stringify([copy, build]);
     if (m.totals && m.totalsSig === sig) return m.totals;
@@ -712,7 +716,7 @@ export async function teamView() {
     if (!list.length) return;
     const say = t => put(gearEl, h('p.tgear-w', { role: 'status' }, t));
     say('Choosing gear…');
-    const copyOf = m => m.cp || (/^NV/.test(m.tier) && m.u.maxRarity === 'NV+' ? { f: 'NV+', lv: 130, ex: +String(m.tier)[2] || 0, full: 1 } : null) || { f: formOfTier(m.tier) || m.u.maxRarity || m.u.rarity, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) };
+    const copyOf = m => m.cp || planCopy(m);
     let got;
     try {
       got = await pickGear(list, { mode: st.gear, lead: st.slots[st.lead ?? -1]?.id, cap: capOn() ? CAP : null, rule: rule(), ctx: c, ev: gearFight(), friend: st.friend, copyOf, onStep: (i, n, m) => { if (me === gearN) say(`Choosing gear: ${m.name} (${i + 1} of ${n})…`); } });
@@ -844,7 +848,7 @@ export async function teamView() {
     const setM = v => { if (isF) st.friend = v; else st.slots[i] = v; };
     const profs = D.profiles(cur().id);
     // a plan (a unit you don't own, or the friend) still gets a working copy and a build to edit
-    const ensure = m => { if (!m.cp) m.cp = { f: formOfTier(m.tier) || m.u.rarity, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) }; if (!m.builds?.length) { m.builds = [{ n: 'Build 1' }]; m.b = 0; } return m; };
+    const ensure = m => { if (!m.cp) m.cp = planCopy(m); if (!m.builds?.length) { m.builds = [{ n: 'Build 1' }]; m.b = 0; } return m; };
     ensure(cur());
     if (isF) sheetDrawn = JSON.stringify([st.friend.cp, st.friend.builds]);
     const body = h('div.tsheet-body');
@@ -929,7 +933,7 @@ export async function teamView() {
   async function toBox(list) {
     const keys = [];
     for (const m of list) {
-      const u = await load(unitFile(m.id)).catch(() => null), cp = spelledOut(m.cp || { f: formOfTier(m.tier) || m.u.rarity, ...(String(m.tier).startsWith('NV') && +String(m.tier)[2] ? { ex: +String(m.tier)[2] } : {}) }, u);
+      const u = await load(unitFile(m.id)).catch(() => null), cp = spelledOut(m.cp || planCopy(m), u);
       const key = addBoxCopy(m.id, { ...cp, builds: m.builds?.length ? m.builds : null, b: m.b || 0 });
       if (!boxCopies(m.id).some(c => c.key === key)) { toast('This browser has no room to keep it'); break; }
       m.cp = cp; m.builds = jclone(boxCopies(m.id).find(c => c.key === key).builds); m.b = m.b || 0; m.ck = key; m.src = 'box'; m.owned = true; keys.push([key, m]);
