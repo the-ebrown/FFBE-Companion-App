@@ -2049,6 +2049,7 @@ dialog.boxdlg.tbuild { width: min(760px, calc(100vw - 16px)); max-height: calc(1
 .pt-own { color: var(--cyan-hi); }
 .pt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 42px; margin-top: 4px; font-size: 14px; }
 .pt-bar[data-changed] > span { color: var(--gold-hi); }
+.gp-low { color: var(--gold-hi); }
 .pt-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: currentColor; }
 /* saved teams: a row with a button; the pop-up it opens has the search box and the teams, each with its units' icons */
 .tsv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -81,6 +81,8 @@ export function evalGear(U, sel, out) {
   const lbx = (U.dw2 ? 0.15 : 1) * (Math.min(CAP_LB, lb) + (pb.lb || 0)) / 100, vr = weapons.length === 2 ? (w1.vr + w2.vr) / 2 : w1 ? w1.vr : 1;
   if (out) { out.chain = cap; out.wimp = wimp; out.vr = vr; out.T = T; out.pct = pct; out.kp = kp; out.km = km; out.lb = lb; out.evade = evade; }
   const ln = Math.log, kill = k => (races.length ? 1 + races.reduce((n, r) => n + Math.min(CAP_KILL, k[r] || 0), 0) / races.length / 100 : 1);
+  // Team Lab: the least HP asked for. Every step below it costs far more than damage can win back, so a set only stays under it when nothing reaches it
+  const low = U.hpMin && T[HP] < U.hpMin ? 8 * ln(U.hpMin / T[HP]) : 0;
   const sturdy = 0.1 * ln(T[HP]) + 0.05 * ln(T[DEF]) + 0.05 * ln(T[SPR]);
   // Team Lab, prepared sets: the turn simulator's own formula, with the buffs up when the unit fires (tools/lab-sets.mjs)
   if (U.goal) {
@@ -88,7 +90,7 @@ export function evalGear(U, sel, out) {
     const cc = Math.min(8, Math.max(4, cap)) - 4, ci = Math.min(3, Math.floor(cc)), ch = g.at[ci] + (g.at[ci + 1] - g.at[ci]) * (cc - ci); // the chain this cap really reaches
     const d = (T[i] + g.stat) ** 2 * vr * ch * (1 + (Math.min(CAP_LB, lb) + g.lb) / 100) * (1 + imp / 100) * races.reduce((n, r) => n + 1 + (Math.min(CAP_KILL, k[r] || 0) + (g.kill[r] || 0)) / 100, 0) / Math.max(1, races.length);
     if (out) out.dmg = d;
-    return ln(d) + 0.1 * sturdy + 0.01 * ln(T[MP]);
+    return ln(d) + 0.1 * sturdy + 0.01 * ln(T[MP]) - low;
   }
   switch (U.job) {
     case 'P': {
@@ -99,16 +101,16 @@ export function evalGear(U, sel, out) {
       if (weapons.length === 2 && U.dw2) { const b = 1 + (Math.min(CAP_ONE, one[ATK]) + Math.min(CAP_TWO, two[ATK])) / 100; a = (A - w2.st[ATK] * b) ** 2 + (A - w1.st[ATK] * b) ** 2; }
       const d = a * kill(kp) * f * vr * cap * wimp * (1 + lbx);
       if (out) out.dmg = d;
-      return ln(d) + sturdy;
+      return ln(d) + sturdy - low;
     }
-    case 'M': { const d = (T[MAG] + U.B[MAG] * (pb.mag || 0) / 100) ** 2 * kill(km) * cap * wimp * (1 + lbx); if (out) out.dmg = d; return ln(d) + sturdy + 0.03 * ln(T[MP]); }
-    case 'H': return 1.2 * ln(T[SPR] * 0.5 + T[MAG] * 0.1) + 0.45 * ln(T[HP]) + 0.2 * ln(T[DEF]) + 0.15 * ln(T[MP]);
+    case 'M': { const d = (T[MAG] + U.B[MAG] * (pb.mag || 0) / 100) ** 2 * kill(km) * cap * wimp * (1 + lbx); if (out) out.dmg = d; return ln(d) + sturdy + 0.03 * ln(T[MP]) - low; }
+    case 'H': return 1.2 * ln(T[SPR] * 0.5 + T[MAG] * 0.1) + 0.45 * ln(T[HP]) + 0.2 * ln(T[DEF]) + 0.15 * ln(T[MP]) - low;
     case 'T': case 'W': {
       const main = U.job === 'T' ? DEF : SPR, off = U.job === 'T' ? SPR : DEF;
       let r = 0; for (const e of U.boss.els) r += 1 - Math.min(90, (U.res[e] || 0) + (res[e] || 0)) / 100;
-      return ln(T[HP]) + ln(T[main]) + 0.3 * ln(T[off]) - (U.boss.els.length ? 0.6 * ln(Math.max(0.1, r / U.boss.els.length)) : 0) + (U.job === 'T' ? 0.25 * Math.min(100, evade) / 100 : 0) + 0.05 * Math.min(100, Math.max(-100, taunt)) / 100;
+      return ln(T[HP]) + ln(T[main]) + 0.3 * ln(T[off]) - (U.boss.els.length ? 0.6 * ln(Math.max(0.1, r / U.boss.els.length)) : 0) + (U.job === 'T' ? 0.25 * Math.min(100, evade) / 100 : 0) + 0.05 * Math.min(100, Math.max(-100, taunt)) / 100 - low;
     }
-    default: return ln(T[HP]) + 0.5 * ln(T[DEF]) + 0.5 * ln(T[SPR]) + 0.3 * ln(T[MP]);
+    default: return ln(T[HP]) + 0.5 * ln(T[DEF]) + 0.5 * ln(T[SPR]) + 0.3 * ln(T[MP]) - low;
   }
 }
 const noOff = s => { const x = s.slice(); x[1] = null; return x; };

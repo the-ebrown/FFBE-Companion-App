@@ -68,6 +68,11 @@ Changes to the companion's own files are marked `Team Lab`.
 - Vision cards are chosen with the gear, per unit and boss race. LB damage over the 300% cap counts for nothing.
 - What to pull starts from the No extra pulls sets. Each unit adds one TMR and one STMR to whoever gains most, their other gear may change to suit, and the next unit is measured with the earlier ones already pulled.
 
+- In the Team Builder, Deep search and "Equip this party" choose gear with the same function (`lab-units.js`, `oneByOne`): each unit is geared for the buffs and debuffs the whole party brings, so the same party gets the same gear.
+- "Least HP for each unit" (default 30,000) is part of the score in `gearpick.js`. Below it a set loses far more than damage can win back. Leader skill HP isn't counted.
+- A friend you chose yourself is equipped too and shares the one-of-a-kind pieces, unless it already wears gear of its own.
+- `tools/check-lab.mjs` needs `tools/lab-export/presets-reference.json`, which is kept out of the repository.
+
 ## How a plan is judged
 - Setup, burst, recover, burst again. The first full burst (turn 3 unless you choose 2 or 4) counts most: every attacker's limit burst in one turn. Then how strong and how soon the next full bursts are.
 - Damage outside those turns hardly counts. A turn where the party takes less than 50% off the damage costs up to a fifth. Once-per-battle moves cost a little, so they aren't wasted.

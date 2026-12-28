@@ -67,7 +67,7 @@ export function jobOf(m, c) {
 export async function pickGear(members, opt) {
   // Team Lab: no known race means any race: killers count at their average over all twelve, instead of not at all
   const evRaces = (opt.ev?.races || []).filter(r => RACES.includes(r)), boss = { ...opt.ev, races: evRaces.length ? evRaces : RACES };
-  const ownTrust = opt.mode === 'free' ? new Set((await Promise.all(members.map(m => load(unitFile(m.id)).catch(() => null)))).flatMap(u => (u?.trust || []).map(t => t.key))) : null;
+  const ownTrust = opt.mode === 'free' ? new Set((await Promise.all((opt.party || members.map(m => m.id)).map(id => load(unitFile(id)).catch(() => null)))).flatMap(u => (u?.trust || []).map(t => t.key))) : null;
   const P = await poolOf(opt.mode, { cap: opt.cap, banVc: opt.rule?.banVc, ownTrust }), gear = await load('data/gear.json'), { canWear, levelCap, formOf, gearRules } = await import('./boxunit.js'), RU = await gearRules();
   const cats = await unitCats(), upMap = (await load('data/save-map.json').catch(() => null))?.up || null, used = new Map(opt.taken || []), out = new Map();
   const left = x => P.count(x) - (used.get(x.k + x.id) || 0);
@@ -84,7 +84,7 @@ export async function pickGear(members, opt) {
     const bare = compute({ u, f, copy, build: {}, cap: capL, items: new Map(), upMap });
     const notes = await load(`data/team/${m.id}.json`).catch(() => null), note = notes && notes[Object.keys(notes).find(k => k.split(' ').includes(m.tier))];
     const own = unitLines(u, copy, capL, upMap), U = { u, cap: passiveCap(copy.f), may: r => reqOk(RU, r, u), cats: cats(m.id), job, shields: [...can].some(t => /shield/i.test(t)), B: STATS.map(k => { const s = bare.stats[k]; return s.base + s.pot + s.door + s.ex; }), ex: copy.f === 'NV+', fx: own.filter(l => !l.gate).map(l => readFx(l.t)).filter(Boolean), gate: own.some(l => l.gate) ? { keys: new Set(own.find(l => l.gate).gate), fx: own.filter(l => l.gate).map(l => readFx(l.t)).filter(Boolean) } : null,
-      goal: opt.goal?.[m.id], dw2: opt.lb === false || !/^NV/.test(copy.f) ? !/^LB /.test((job === 'M' ? note?.mdps : note?.pdps) || '') : false, // Team Lab: a Neo Vision unit is geared for its limit burst
+      goal: opt.goal?.[m.id], hpMin: opt.hpMin || 0, dw2: opt.lb === false || !/^NV/.test(copy.f) ? !/^LB /.test((job === 'M' ? note?.mdps : note?.pdps) || '') : false, // Team Lab: a Neo Vision unit is geared for its limit burst
       ...brings.of(m.id), els: job === 'M' ? m.p.elsM : m.p.elsP, imp, boss, res: Object.fromEntries(Object.entries(bare.res).map(([e, x]) => [e.toLowerCase(), x.parts.filter(p => p.kind === 'base').reduce((n, p) => n + p.v, 0)])) };
     const wear = P.e.filter(x => can.has(x.type) && canWear(gear.e[x.id], u)), by = k => wear.filter(x => x.at === k);
     const lists = { weapon: by('weapon'), shield: by('shield'), head: by('head'), body: by('body'), acc: by('acc'), mat: P.m.filter(x => canWear(gear.m[x.id], u)), ex: P.x.filter(x => canWear(gear.m[x.id], u)), vc: P.v, es: P.s };
@@ -175,7 +175,8 @@ export async function gearPanel(list, on) {
   const cards = await Promise.all(list.map(async ({ m, i }) => {
     const b = m.builds[m.b || 0], t = await on.stats(m), main = { P: ['ATK', 'HP'], M: ['MAG', 'HP'], T: ['HP', 'DEF'], W: ['HP', 'SPR'], H: ['SPR', 'HP'], S: ['HP', 'DEF'] }[b.job] || ['HP', 'ATK'];
     const rows = [...SLOTS.filter(([n]) => b.eq?.[n]).map(([n, l]) => ['e', b.eq[n], l]), ...(b.mat || []).filter(Boolean).map((id, j) => ['m', id, `Materia ${j + 1}`]), ...(b.es ? [['s', b.es.id, 'Esper']] : []), ...(b.vc ? [['v', b.vc, 'Vision card']] : [])];
-    return h('article.gp', h('header.gp-h', img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('div.gp-ht', h('b', nm(m.name)), t ? h('span.dim.small', main.map(k => `${k} ${fmt.num(t[k].total)}`).join(' · ')) : null),
+    return h('article.gp', h('header.gp-h', img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('div.gp-ht', h('b', nm(m.name)), i === 'f' ? h('span.dim.small', 'Friend') : null, t ? h('span.dim.small', main.map(k => `${k} ${fmt.num(t[k].total)}`).join(' · ')) : null,
+        b.n && on.name ? h('span.dim.small', `Wearing: ${on.name(b.n)}`) : null, on.hpMin && t && t.HP.total < on.hpMin ? h('span.small.gp-low', `Under your ${fmt.num(on.hpMin)} HP minimum`) : null),
         on.plain ? null : h('label.gp-job', h('span.sr', `Gear for ${m.name}: which job`), h('select', { onchange(e) { on.job(m, e.target.value); } }, Object.entries(JOBS).map(([k, l]) => h('option', { value: k, selected: k === b.job || null }, l))))),
       h('ul.gp-l', rows.flatMap(r => [piece(m, ...r), r[0] === 'e' && r[2] === 'Right hand' && !b.eq?.[2] && b.hand ? h('li.gp-i.gp-none', h('span.bxu-empty', { 'aria-hidden': 'true' }, '–'), h('span.gp-t', h('span.gp-s', 'Left hand'), h('span.gp-how', b.hand))) : null].filter(Boolean))),
       b.lab ? h('details.gp-lab', { open: true }, h('summary', 'Other weapons, against this set'), b.lab.w.length ? h('ul', b.lab.w.map(([n, d]) => h('li', `${n}: ${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}%`))) : h('p.dim', 'Nothing else comes close.')) : null,

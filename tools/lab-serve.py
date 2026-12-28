@@ -8,7 +8,7 @@ from pathlib import Path
 class Handler(SimpleHTTPRequestHandler):
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, '.js': 'text/javascript', '.mjs': 'text/javascript', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json'}
     def end_headers(self):
-        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('Cache-Control', 'no-store')  # browsers must not keep a copy: after a change, an old one showed up in Safari
         super().end_headers()
     def log_message(self, *a):
         pass

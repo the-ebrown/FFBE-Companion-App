@@ -19,7 +19,7 @@ import { ctxOf, dmgOf, lvOf, meet, score, maxOf, fitPct, autoPick, together, ran
 import { capAt, eventDay, rankOf } from './release.js';
 import { rulesData, ruleOf, barred, problems, rankIn } from './partyrules.js';
 import { RACES } from './fx.js';
-import { pickGear, fightOf, gearPanel, hasGear, wears, BUILD } from './gearview.js';
+import { jobOf, fightOf, gearPanel, hasGear, wears, BUILD } from './gearview.js';
 import { nm } from './i18n.js';
 
 const cfg = () => G.cfg.team;
@@ -573,7 +573,7 @@ export async function teamView() {
     const gearCards = cards('Equip them with', st.gear, v => { st.gear = v; }, [hasSave ? ['own', 'Best I own', 'Only gear in your save', 'equip-sword.webp'] : null,
       ['all', 'Best in the game', 'Says where to get each piece', 'nav-items.webp'], ['free', 'No extra pulls', 'Crafted, quest and shop gear, and the party\'s own trust rewards', 'nav-items.webp'], ['cow', 'Best + Clash of Wills', 'The same, with the Celestite sets allowed', 'nav-items.webp'], ['no', 'Leave gear alone', 'Only the units change', 'equip-clothes.webp']]);
     // Team Lab: the quick pick reads what units can do; the deep one plays whole parties turn by turn
-    const howCards = cards('How to pick', deep.on ? 'deep' : 'quick', v => { deep.on = v === 'deep'; store.set('team.deep', deep.on); ctlFor = null; drawCtl(); }, [['quick', 'Quick', 'Good jobs for the fight, in a moment', 'nav-units.webp'], ['deep', 'Deep', 'Plays whole fights to find the strongest party. About four minutes', 'equip-sword.webp']]);
+    const howCards = cards('How to pick', deep.on ? 'deep' : 'quick', v => { deep.on = v === 'deep'; store.set('team.deep', deep.on); ctlFor = null; drawCtl(); }, [['quick', 'Quick', 'Good jobs for the fight, in a moment', 'nav-units.webp'], ['deep', 'Deep', 'Plays whole fights to find the strongest party. About six minutes', 'equip-sword.webp']]);
     const er = evRaces(), auto = EV ? (er.length ? er.join(', ') : 'race not known, so any') : null;
     const raceRow = h('div.apk', { role: 'group', 'aria-label': 'Boss race' }, h('p.apk-l', 'Boss race'), h('div.lab-f',
       h('div.lab-c', [...(EV ? [[null, `This event: ${auto}`]] : []), [0, 'Any race'], ...RACES.map((r, i) => [i + 1, r])].map(([v, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(EV ? st.race === v : (st.race ?? 0) === v), onclick() { st.race = v; draw(); } }, t))),
@@ -584,13 +584,13 @@ export async function teamView() {
     drawParties();
     put(ctlEl,
       group('Build for', 'red', navIcon('events'), null, EV ? h('p.tgrp-ev', h('b', EV.title), h('span.small.dim', ' Pick a goal to leave the event.')) : null, goalChips),
-      group('Auto-pick', 'gold', 'assets/icons/cdn-ability_77.png', null, howCards, unitCards, gearCards, raceRow, deep.on ? deepOpts() : null,
+      group('Auto-pick', 'gold', 'assets/icons/cdn-ability_77.png', null, howCards, unitCards, gearCards, raceRow, st.gear === 'no' ? null : hpRow(), deep.on ? deepOpts() : null,
         h('div.tctl-row.apk-go',
           deep.on ? h('button.btn.gold', { type: 'button', disabled: !!deep.stop || null, onclick: () => runDeep() }, 'Deep search') : h('button.btn.gold', { type: 'button', onclick: runAuto }, 'Auto-pick'),
           h('button.btn.sm', { type: 'button', disabled: st.gear === 'no' || !st.slots.some(Boolean) || null, onclick: () => runGear() }, 'Equip this party'),
           h('button.btn.sm', { type: 'button', disabled: !st.slots.some(Boolean) || null, onclick() { save(); location.hash = `#/turns?u=${[...st.slots, st.friend?.auto ? null : st.friend].filter(Boolean).map(m => m.id).join(',')}${st.ev ? `&ev=${encodeURIComponent(st.ev)}&d=${st.d ?? 0}${st.race != null ? `&race=${st.race}` : ''}` : `&race=${planRace()}`}&gear=${st.slots.some(m => m && wearing(m)) ? 'team' : 'sig'}`; } }, 'Plan the turns'),
           h('button.btn.sm', { type: 'button', disabled: !notInBox().length || null, title: 'Adds the party\'s units that My Box doesn\'t have, with the form, level and gear they have here', onclick: () => toBox(notInBox()) }, 'Add party to my box'),
-          h('button.btn.sm.ghost', { type: 'button', disabled: !st.slots.some(wearing) || null, title: 'Takes off equipment, materia, espers and vision cards. Your own builds are kept.', onclick: () => unequip(st.slots.filter(Boolean)) }, 'Unequip this party'),
+          h('button.btn.sm.ghost', { type: 'button', disabled: !st.slots.some(wearing) || null, title: 'Takes off equipment, materia, espers and vision cards. Your own builds are kept.', onclick: () => unequip([...st.slots, st.friend && [BUILD, DEEP].includes(st.friend.builds?.[st.friend.b || 0]?.n) ? st.friend : null].filter(Boolean)) }, 'Unequip this party'),
           h('button.btn.sm.ghost', { type: 'button', onclick() {
           const keep = { slots: st.slots.slice(), friend: st.friend };
           st.slots = st.slots.map(() => null); st.friend = null; draw();
@@ -611,7 +611,7 @@ export async function teamView() {
         ? [h('span', h('b', n), ' has changes that are not saved.'), b(`Save to ${n}`, saveParty, '.gold'), b('Undo changes', () => { openParty(i); friendFor = null; draw(); })]
         : [h('span.dim', own ? [h('b', n), ' as you saved it in this app.'] : game ? [h('b', n), ' as in your game.'] : filled ? h('b', n) : [h('b', n), ' is empty: add units, auto-pick, or load a saved team.']),
             own && game ? b('Back to the game\'s party', () => { openParty(i); putParty(i, null); openParty(i); friendFor = null; draw(); undoToast(`${n} is as in your game again`, () => { putParty(i, own); openParty(i); draw(); }); }) : null,
-            own && !game ? b('Empty this party', () => { putParty(i, null); openParty(i); friendFor = null; draw(); undoToast(`${n} emptied`, () => { putParty(i, own); openParty(i); draw(); }); }) : null])));
+            own && !game ? b('Empty this party', () => { putParty(i, null); openParty(i); friendFor = null; draw(); undoToast(`${n} emptied`, () => { putParty(i, own); openParty(i); draw(); }); }) : null]), wornLine()));
   }
   function saveParty() {
     const i = at.i, now = { slots: st.slots, friend: st.friend, lead: st.lead }, hand = st.friend && !st.friend.auto ? st.friend : null, same = gameParty(i) && signOf(partyContent(i, null)) === signOf(now);
@@ -704,6 +704,26 @@ export async function teamView() {
   }
   /* ---------- gear: the best set for each member's job (gearview.js) ---------- */
   let gearN = 0;
+  // Team Lab: the least HP each unit's gear has to reach, for both ways of choosing gear
+  const hpMin = () => +store.get('team.hpMin', 30000) || 0;
+  const hpRow = () => h('div.apk', { role: 'group', 'aria-label': 'Least HP for each unit' }, h('p.apk-l', 'Least HP for each unit'), h('div.lab-f',
+    h('div.lab-c', [0, 20000, 30000, 40000, 50000].map(v => h('button.chip', { type: 'button', 'aria-pressed': String(hpMin() === v), onclick() { store.set('team.hpMin', v); ctlFor = null; drawCtl(); gearSig = null; drawGear(); } }, v ? fmt.num(v) : 'No minimum'))),
+    h('p.fine', 'Gear gives up damage until each unit has this much HP. If nothing reaches it, the unit gets as close as it can. To change gear already on, press "Equip this party" again.')));
+  // which build is worn, in the words of the button that made it
+  const DEEP = 'Deep pick', madeBy = n => (n === BUILD ? 'Equip this party' : n === DEEP ? 'Deep search' : n);
+  const wornName = m => (wearing(m) ? m.builds[m.b || 0].n || 'its own build' : 'no gear');
+  function wornLine() {
+    const on = st.slots.filter(Boolean); if (!on.length) return null;
+    const all = [...on, st.friend && !st.friend.auto ? st.friend : null].filter(Boolean), by = new Map(); for (const m of all) { const n = wornName(m); by.set(n, [...(by.get(n) || []), m]); }
+    const say = [...by].map(([n, l]) => `${n === 'no gear' ? 'no gear' : madeBy(n)}${by.size > 1 ? ` (${l.map(m => nm(m.name)).join(', ')})` : ''}`).join(' · ');
+    // builds every member still has beside the worn one
+    const has = n => on.every(m => m.builds?.some(b => b.n === n && wears(b))), other = [...new Set(on.flatMap(m => (m.builds || []).map(b => b.n)))].filter(n => n && n !== BARE && has(n) && !on.every(m => wornName(m) === n));
+    return h('div.pt-bar', { role: 'status' }, h('span.dim', 'Wearing gear from: ', h('b', say)), other.map(n => h('button.btn.sm.ghost', { type: 'button', onclick() {
+      const l = all.filter(m => m.builds?.some(b => b.n === n && wears(b))), was = l.map(m => [m, m.b, m.job]); gearN++; put(gearEl); gearSig = null;
+      for (const m of l) { m.b = m.builds.findIndex(b => b.n === n && wears(b)); m.job = m.builds[m.b].job; delete m.totals; }
+      draw(); undoToast(`Now wearing: ${madeBy(n)}`, () => { for (const [m, b, j] of was) { m.b = b; m.job = j; delete m.totals; } draw(); });
+    } }, `Wear: ${madeBy(n)}`)));
+  }
   // Team Lab: the race the gear is chosen against
   const evRaces = () => fightOf(fight()).races.filter(r => RACES.includes(r));
   const gearFight = () => { const f = fightOf(fight()); return st.race == null ? f : { ...f, races: st.race ? [RACES[st.race - 1]] : [] }; };
@@ -712,16 +732,19 @@ export async function teamView() {
   const planRace = () => { const l = evRaces(); return st.race ?? (l.length === 1 ? RACES.indexOf(l[0]) + 1 : 0); };
   async function runGear({ only = null, quiet = false } = {}) {
     if (st.gear === 'no' && !only) return;
-    const me = ++gearN, list = st.slots.filter(Boolean), needs = needsNow(), c = ctx(needs), was = list.map(m => [m, jclone(m.builds), m.b, m.job]);
-    if (!list.length) return;
+    const me = ++gearN, slots = st.slots.filter(Boolean), fr = st.friend && !st.friend.auto && st.gear !== 'own' ? st.friend : null, list = [...slots, fr].filter(Boolean), needs = needsNow(), c = ctx(needs), was = list.map(m => [m, jclone(m.builds), m.b, m.job]);
+    if (!slots.length) return;
+    // a friend you chose is dressed too, unless it already has gear of its own
+    const stays = m => m === fr && wearing(m) && ![BUILD, DEEP].includes(m.builds[m.b || 0].n);
     const say = t => put(gearEl, h('p.tgear-w', { role: 'status' }, t));
     say('Choosing gear…');
     const copyOf = m => m.cp || planCopy(m);
     let got;
     try {
-      got = await pickGear(list, { mode: st.gear, lead: st.slots[st.lead ?? -1]?.id, cap: capOn() ? CAP : null, rule: rule(), ctx: c, ev: gearFight(), friend: st.friend, copyOf, onStep: (i, n, m) => { if (me === gearN) say(`Choosing gear: ${m.name} (${i + 1} of ${n})…`); } });
+      const { gearParty } = await import('./lab-units.js');
+      got = await gearParty(list, { mode: st.gear, lead: st.slots[st.lead ?? -1] || null, keep: stays, jobOf: m => jobOf(m, c), hpMin: hpMin(), stopped: () => me !== gearN, cap: capOn() ? CAP : null, rule: rule(), ctx: c, ev: gearFight(), friend: st.friend, copyOf, onStep: (i, n, m) => { if (me === gearN) say(`Choosing gear: ${m.name} (${i + 1} of ${n})…`); } });
     } catch (e) { console.error(e); put(gearEl); toast('The gear could not be chosen.'); return; }
-    if (me !== gearN) return; // asked again meanwhile
+    if (me !== gearN || !got) return; // asked again meanwhile
     for (const [m, g] of got) {
       // beside the unit's own builds, never over them
       // a weapon it picks again keeps the enhancements the reader gave it
@@ -746,11 +769,11 @@ export async function teamView() {
   }
   let gearSig = null;
   function drawGear() {
-    const list = st.slots.map((m, i) => ({ m, i })).filter(x => hasGear(x.m)), sig = JSON.stringify(list.map(({ m, i }) => [i, m.id, m.builds[m.b || 0]]));
+    const list = [...st.slots.map((m, i) => ({ m, i })), { m: st.friend, i: 'f' }].filter(x => hasGear(x.m)), sig = JSON.stringify(list.map(({ m, i }) => [i, m.id, m.builds[m.b || 0]]));
     if (sig === gearSig && gearEl.firstChild && !gearEl.querySelector('.tgear-w')) return;
     gearSig = sig;
     if (!list.length) { put(gearEl); return; }
-    gearPanel(list, { stats: async m => memberStats(m, await load(unitFile(m.id))), open: openSlot, bare: m => unequip([m]), job: (m, j) => { m.job = j; runGear({ only: m, quiet: true }); } }).then(el => {
+    gearPanel(list, { stats: async m => memberStats(m, await load(unitFile(m.id))), name: madeBy, hpMin: hpMin(), open: openSlot, bare: m => unequip([m]), job: (m, j) => { m.job = j; runGear({ only: m, quiet: true }); } }).then(el => {
       if (gearSig !== sig) return;
       const was = gearEl.querySelector('details')?.open ?? true;
       put(gearEl, h('details.tgear-box', { open: was || null }, h('summary.sh.tready-h', h('span.gem', { 'aria-hidden': 'true' }), h('span.sh-t', 'Gear for this party'), h('span.pill', { 'data-tone': 'gold' }, `${list.length} equipped`)), el));
@@ -774,7 +797,7 @@ export async function teamView() {
     let halt = () => {}; deep.stop = () => { me.gone = true; halt(); }; say(0, 'Starting'); ctlFor = null; drawCtl();
     try {
       const { deepTeams } = await import('./lab-deep.js'), size = sixth || (st.fillFriend && !solo) ? 6 : 5, mine = [...st.slots, sixth ? null : size === 6 ? st.friend : null].filter(Boolean).map(m => m.id);
-      const r = await deepTeams({ may: id => ids.has(id) || ids.has(String(D.ui.shiftOf?.[id] || '')), guest: size === 6, size, keep, mine: sixth ? [] : mine, need: deepNeed(), set: { cow: 'best', free: 'free' }[st.gear] || 'sig', boss, race: race ?? 0, raceAsked: race, step: (p, t) => { if (!me.gone) say(p, t); }, hold: f => { halt = f; } });
+      const r = await deepTeams({ may: id => ids.has(id) || ids.has(String(D.ui.shiftOf?.[id] || '')), guest: size === 6, size, keep, mine: sixth ? [] : mine, need: deepNeed(), hpMin: hpMin(), set: { cow: 'best', free: 'free' }[st.gear] || 'sig', boss, race: race ?? 0, raceAsked: race, step: (p, t) => { if (!me.gone) say(p, t); }, hold: f => { halt = f; } });
       if (me.gone) return; deep.stop = null; deep.res = null;
       if (r?.away) toast(`${r.away.map(id => D.ui.byId.get(id)?.name || id).join(', ')} can't be planned: only Neo Vision+ units can.`);
       else if (!r?.list.length) toast('No party came out of the search. Try with fewer must-haves, or with every unit.');

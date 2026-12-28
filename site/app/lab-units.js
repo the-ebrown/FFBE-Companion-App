@@ -1,6 +1,9 @@
 // lab-units.js (Team Lab): the Turn planner's other units. Moves come from data/lab/units/<id>.json (tools/lab-export/units.py), gear is
 // picked for the party when it is asked for, with the companion's own picker.
 import { load } from './core.js';
+import { unitCats } from './stats.js';
+import { leadOf } from './lab-sim.js';
+import { leadsBy } from './lab-team.js';
 
 export const JOB = { '': 'Attacks', S: 'Supports', T: 'Tanks physical', W: 'Tanks magic', H: 'Heals' };
 const RN = ['Beasts', 'Avians', 'Aquatics', 'Demons', 'Humans', 'Machinas', 'Dragons', 'Fairies', 'Insects', 'Stones', 'Plants', 'Reapers'];
@@ -26,19 +29,46 @@ export function goalOf(K, order, u, lead) {
   // killers rarely are all up at once: count half when the race isn't known
   return { at: [3.9, 4.8, 5.7, 6.5, 7.3], stat: 1007 * (lead + g.atk) / 100, lb: g.lb, kill: g.kill, imp: g.imp };
 }
-/** picks gear for `who` (keys of K.units), given what the others wear. -> { key: gear as the simulator reads it } */
-export async function pickFor(K, order, who, { set, race, ev = null, leads, jobs = {}, worn = {}, step = null, stopped = () => false }) {
-  const { pickGear } = await import('./gearview.js'), { gearOf } = await import('./lab-gearof.js'), taken = new Map(), add = (k, id) => { if (id) taken.set(k + id, (taken.get(k + id) || 0) + 1); };
-  for (const g of Object.values(worn)) { const b = g?.b; if (!b) continue; for (const i of Object.values(b.eq || {})) add('e', i); for (const i of b.mat || []) add('m', i); add('v', b.vc); add('s', b.es?.id); }
-  const out = {}, mem = (await Promise.all(who.map(async u => { const m = await memberOf(K.units[u].uid); return m && Object.assign(m, { unit: u, job: jobs[u] || (K.units[u].mag ? 'M' : 'P') }); }))).filter(Boolean);
-  // attackers choose first; one at a time, so each has its own goal
-  mem.sort((a, b) => !!jobs[a.unit] - !!jobs[b.unit] || K.units[b.unit].mod - K.units[a.unit].mod);
-  for (const [i, m] of mem.entries()) {
-    if (stopped()) return null; step?.(i, mem.length, m);
-    const u = m.unit, hits = !jobs[u] && K.units[u].mod, got = await pickGear([m], { mode: MODE[set], ctx: { weak: new Set(), resist: new Set(), races: [], bonus: new Map() }, taken, friend: null, goal: hits ? { [m.id]: goalOf(K, order, u, leads[u] || 0) } : null, ev: { res: ev?.res || {}, els: ev?.els || [], races: race ? [RN[race - 1]] : ev?.races || [] }, copyOf: () => ({ f: 'NV+', lv: 130, ex: 3, full: 1 }) });
-    const g = got.get(m); if (!g) continue;
-    for (const x of g.sel) if (x) add(x.k, x.id);
-    const { n, ...b } = g.build; out[u] = await gearOf({ id: m.id, builds: [b], b: 0 }, !!K.units[u].mag); out[u].job = m.job;
+// gear for members one at a time, so each has its own goal: attackers first, the hardest hitter in front. taken: what others wear.
+// Both the Deep search and "Equip this party" choose gear here, so the same party gets the same gear. -> Map member -> what pickGear gave
+async function oneByOne(K, order, mem, { mode, leads, jobs = {}, taken, hpMin = 0, ev, copyOf, cap = null, rule = null, ctx = null, step = null, stopped = () => false }) {
+  const { pickGear } = await import('./gearview.js'), out = new Map(), party = order.map(u => String(K.units[u].uid));
+  mem.sort((a, b) => !!jobs[a.unit] - !!jobs[b.unit] || (K.units[b.unit].mod || 0) - (K.units[a.unit].mod || 0));
+  for (const [i, x] of mem.entries()) {
+    if (stopped()) return null; step?.(i, mem.length, x);
+    const u = x.unit, hits = !jobs[u] && K.units[u].mod, got = await pickGear([x], { mode, cap, rule, party, ctx: ctx || { weak: new Set(), resist: new Set(), races: [], bonus: new Map() }, taken, hpMin, friend: null, goal: hits ? { [x.id]: goalOf(K, order, u, leads[u] || 0) } : null, ev, copyOf });
+    const g = got.get(x); if (!g) continue;
+    for (const p of g.sel) if (p) taken.set(p.k + p.id, (taken.get(p.k + p.id) || 0) + 1);
+    out.set(x, g);
   }
+  return out;
+}
+const wornBy = (taken, b) => { const add = (k, id) => { if (id) taken.set(k + id, (taken.get(k + id) || 0) + 1); }; if (!b) return; for (const i of Object.values(b.eq || {})) add('e', i); for (const i of b.mat || []) add('m', i); add('v', b.vc); add('s', b.es?.id); };
+/** picks gear for `who` (keys of K.units), given what the others wear. hpMin: the least HP each should have. -> { key: gear as the simulator reads it } */
+export async function pickFor(K, order, who, { set, race, ev = null, leads, jobs = {}, worn = {}, hpMin = 0, step = null, stopped = () => false }) {
+  const { gearOf } = await import('./lab-gearof.js'), taken = new Map(), out = {}; for (const g of Object.values(worn)) wornBy(taken, g?.b);
+  const mem = (await Promise.all(who.map(async u => { const m = await memberOf(K.units[u].uid); return m && Object.assign(m, { unit: u, job: jobs[u] || (K.units[u].mag ? 'M' : 'P') }); }))).filter(Boolean);
+  const got = await oneByOne(K, order, mem, { mode: MODE[set], leads, jobs, taken, hpMin, ev: { res: ev?.res || {}, els: ev?.els || [], races: race ? [RN[race - 1]] : ev?.races || [] }, copyOf: () => ({ f: 'NV+', lv: 130, ex: 3, full: 1 }), step, stopped }); if (!got) return null;
+  for (const [m, g] of got) { const { n, ...b } = g.build; out[m.unit] = await gearOf({ id: m.id, builds: [b], b: 0 }, !!K.units[m.unit].mag); out[m.unit].job = m.job; }
+  return out;
+}
+/** "Equip this party" in the Team Builder. list: its members, all of them (their moves decide what the others need); keep(m): this one's gear stays;
+ *  lead: the leader, or null for the best one; opt: as pickGear's, with hpMin. Units the Turn planner doesn't know are geared for their job, after the others. -> Map member -> { build, job } or null when stopped */
+export async function gearParty(list, { lead = null, keep = () => false, jobOf, onStep = null, stopped = () => false, ...opt }) {
+  const [K0, cats] = await Promise.all([load('data/lab/kits.json'), unitCats()]), byUid = Object.fromEntries(Object.entries(K0.units).map(([k, U]) => [String(U.uid), k])), K = { ...K0, units: {} }, of = new Map(), IX = await unitIndex() || {};
+  for (const m of list) { const k = byUid[m.id], U = k ? K0.units[k] : /^NV/.test(m.tier) && IX[m.id] ? await unitMoves(m.id) : null; if (!U) continue; let key = k || m.id; while (K.units[key]) key += '#2'; K.units[key] = U; of.set(m, key); }
+  const order = [...of.values()], plain = s => s.toLowerCase().replace(/^the /, ''), catOf = {}, KL = { units: {} }, jobs = {}, taken = new Map(), out = new Map();
+  for (const u of order) { const U = K.units[u]; catOf[u] = [...(cats(U.uid) || [])].map(plain); KL.units[u] = { lead: U.lead.map(([n, w]) => [n, plain(w)]) }; }
+  const boost = (l, o) => leadOf(KL, l, o, catOf), leads = !order.length ? {} : of.has(lead) ? boost(of.get(lead), order) : leadsBy(K, boost)(order).by;
+  const mem = [], rest = [];
+  for (const m of list) {
+    if (keep(m)) { wornBy(taken, m.builds?.[m.b || 0]); continue; }
+    const u = of.get(m), side = u && K.units[u].mag ? 'M' : 'P', set = m.job || m.builds?.[m.b || 0]?.job; let job = set || jobOf(m); if (!set && u && 'PM'.includes(job)) job = side;
+    if (!u) { rest.push(m); continue; } if (job !== side) jobs[u] = job;
+    mem.push(Object.assign(Object.create(m), { unit: u, job, of: m }));
+  }
+  const all = mem.length + rest.length, a = await oneByOne(K, order, mem, { ...opt, leads, jobs, taken, step: (i, n, x) => onStep?.(i, all, x), stopped }); if (!a) return null;
+  for (const [x, g] of a) out.set(x.of, g);
+  if (rest.length) { const { pickGear } = await import('./gearview.js'); for (const [m, g] of await pickGear(rest, { ...opt, lead: lead?.id, taken, party: list.map(m => m.id), onStep: (i, n, m) => onStep?.(mem.length + i, all, m) })) out.set(m, g); if (stopped()) return null; }
   return out;
 }
