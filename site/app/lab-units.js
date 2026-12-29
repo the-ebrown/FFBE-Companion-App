@@ -52,14 +52,19 @@ export async function pickFor(K, order, who, { set, race, ev = null, leads, jobs
   for (const [m, g] of got) { const { n, ...b } = g.build; out[m.unit] = await gearOf({ id: m.id, builds: [b], b: 0 }, !!K.units[m.unit].mag); out[m.unit].job = m.job; }
   return out;
 }
+/** a Team Builder party as the simulator knows it. lead: the chosen leader, or null for the best one -> { K, of: Map member -> key, order: [keys], by: { key: leader boost % }, leader: key } */
+export async function kitsOf(list, lead = null) {
+  const [K0, cats] = await Promise.all([load('data/lab/kits.json'), unitCats()]), byUid = Object.fromEntries(Object.entries(K0.units).map(([k, U]) => [String(U.uid), k])), K = { ...K0, units: {} }, of = new Map(), IX = await unitIndex() || {};
+  for (const m of list) { const k = byUid[m.id], U = k ? K0.units[k] : /^NV/.test(m.tier) && IX[m.id] ? await unitMoves(m.id) : null; if (!U) continue; let key = k || m.id; while (K.units[key]) key += '#2'; K.units[key] = U; of.set(m, key); }
+  const order = [...of.values()], plain = s => s.toLowerCase().replace(/^the /, ''), catOf = {}, KL = { units: {} };
+  for (const u of order) { const U = K.units[u]; catOf[u] = [...(cats(U.uid) || [])].map(plain); KL.units[u] = { lead: U.lead.map(([n, w]) => [n, plain(w)]) }; }
+  const boost = (l, o) => leadOf(KL, l, o, catOf), best = !order.length ? { lead: null, by: {} } : of.has(lead) ? { lead: of.get(lead), by: boost(of.get(lead), order) } : leadsBy(K, boost)(order);
+  return { K, of, order, by: best.by, leader: best.lead };
+}
 /** "Equip this party" in the Team Builder. list: its members, all of them (their moves decide what the others need); keep(m): this one's gear stays;
  *  lead: the leader, or null for the best one; opt: as pickGear's, with hpMin. Units the Turn planner doesn't know are geared for their job, after the others. -> Map member -> { build, job } or null when stopped */
 export async function gearParty(list, { lead = null, keep = () => false, jobOf, onStep = null, stopped = () => false, ...opt }) {
-  const [K0, cats] = await Promise.all([load('data/lab/kits.json'), unitCats()]), byUid = Object.fromEntries(Object.entries(K0.units).map(([k, U]) => [String(U.uid), k])), K = { ...K0, units: {} }, of = new Map(), IX = await unitIndex() || {};
-  for (const m of list) { const k = byUid[m.id], U = k ? K0.units[k] : /^NV/.test(m.tier) && IX[m.id] ? await unitMoves(m.id) : null; if (!U) continue; let key = k || m.id; while (K.units[key]) key += '#2'; K.units[key] = U; of.set(m, key); }
-  const order = [...of.values()], plain = s => s.toLowerCase().replace(/^the /, ''), catOf = {}, KL = { units: {} }, jobs = {}, taken = new Map(), out = new Map();
-  for (const u of order) { const U = K.units[u]; catOf[u] = [...(cats(U.uid) || [])].map(plain); KL.units[u] = { lead: U.lead.map(([n, w]) => [n, plain(w)]) }; }
-  const boost = (l, o) => leadOf(KL, l, o, catOf), leads = !order.length ? {} : of.has(lead) ? boost(of.get(lead), order) : leadsBy(K, boost)(order).by;
+  const { K, of, order, by: leads } = await kitsOf(list, lead), jobs = {}, taken = new Map(), out = new Map();
   const mem = [], rest = [];
   for (const m of list) {
     if (keep(m)) { wornBy(taken, m.builds?.[m.b || 0]); continue; }

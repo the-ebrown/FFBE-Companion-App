@@ -73,6 +73,13 @@ Changes to the companion's own files are marked `Team Lab`.
 - A friend you chose yourself is equipped too and shares the one-of-a-kind pieces, unless it already wears gear of its own.
 - `tools/check-lab.mjs` needs `tools/lab-export/presets-reference.json`, which is kept out of the repository.
 
+## Results card and comparison
+- `lab-score.js` (numbers) and `lab-card.js` (page), under the party in the Team Builder. The party is played with the gear it wears, 8 turns with the burst on turn 3, on the turns the planner keeps for those units, jobs and fight. "Check this party" runs four searches side by side and four more from the best two (about 20 seconds), then keeps the best. Plans that haven't had this search are searched before they are scored, so both sides of a comparison get the same effort. Nothing searches by itself.
+- "See the turns" and "Plan the turns" hand over the leader, jobs and turns, so the Turn planner shows the same burst.
+- A unit under the least HP you set (20,000 when there is no minimum) is called fragile. A suggested friend isn't counted, only a chosen one.
+- Any saved party, saved team, or other gear these units still have can be compared, in the same fight. Bursts within 10% count as the same: repeated searches for one party differ by about that much. One party is called better only when it is behind in none of burst, weak spots and fragile units.
+- Boss DEF and SPR aren't in the data, so there are no turns to kill. With an event chosen, the card says how high the boss's DEF or SPR may be for the first burst to take all its HP.
+
 ## How a plan is judged
 - Setup, burst, recover, burst again. The first full burst (turn 3 unless you choose 2 or 4) counts most: every attacker's limit burst in one turn. Then how strong and how soon the next full bursts are.
 - Damage outside those turns hardly counts. A turn where the party takes less than 50% off the damage costs up to a fifth. Once-per-battle moves cost a little, so they aren't wasted.

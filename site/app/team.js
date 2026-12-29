@@ -20,6 +20,7 @@ import { capAt, eventDay, rankOf } from './release.js';
 import { rulesData, ruleOf, barred, problems, rankIn } from './partyrules.js';
 import { RACES } from './fx.js';
 import { jobOf, fightOf, gearPanel, hasGear, wears, BUILD } from './gearview.js';
+import { partyCard } from './lab-card.js';
 import { nm } from './i18n.js';
 
 const cfg = () => G.cfg.team;
@@ -381,6 +382,7 @@ export async function teamView() {
         if (res) drawReady(list, res);
         drawCtl();
         drawGear();
+        card.draw();
         drawEvent(needs, c, ms);
         drawCover(needs, c, ms);
         drawDamage(c, ms);
@@ -588,7 +590,7 @@ export async function teamView() {
         h('div.tctl-row.apk-go',
           deep.on ? h('button.btn.gold', { type: 'button', disabled: !!deep.stop || null, onclick: () => runDeep() }, 'Deep search') : h('button.btn.gold', { type: 'button', onclick: runAuto }, 'Auto-pick'),
           h('button.btn.sm', { type: 'button', disabled: st.gear === 'no' || !st.slots.some(Boolean) || null, onclick: () => runGear() }, 'Equip this party'),
-          h('button.btn.sm', { type: 'button', disabled: !st.slots.some(Boolean) || null, onclick() { save(); location.hash = `#/turns?u=${[...st.slots, st.friend?.auto ? null : st.friend].filter(Boolean).map(m => m.id).join(',')}${st.ev ? `&ev=${encodeURIComponent(st.ev)}&d=${st.d ?? 0}${st.race != null ? `&race=${st.race}` : ''}` : `&race=${planRace()}`}&gear=${st.slots.some(m => m && wearing(m)) ? 'team' : 'sig'}`; } }, 'Plan the turns'),
+          h('button.btn.sm', { type: 'button', disabled: !st.slots.some(Boolean) || null, onclick: planTurns }, 'Plan the turns'),
           h('button.btn.sm', { type: 'button', disabled: !notInBox().length || null, title: 'Adds the party\'s units that My Box doesn\'t have, with the form, level and gear they have here', onclick: () => toBox(notInBox()) }, 'Add party to my box'),
           h('button.btn.sm.ghost', { type: 'button', disabled: !st.slots.some(wearing) || null, title: 'Takes off equipment, materia, espers and vision cards. Your own builds are kept.', onclick: () => unequip([...st.slots, st.friend && [BUILD, DEEP].includes(st.friend.builds?.[st.friend.b || 0]?.n) ? st.friend : null].filter(Boolean)) }, 'Unequip this party'),
           h('button.btn.sm.ghost', { type: 'button', onclick() {
@@ -618,7 +620,7 @@ export async function teamView() {
     putParty(i, same || (!st.slots.some(Boolean) && !gameParty(i)) ? null : { u: st.slots.map(enc), fr: hand ? enc(hand) : '', ld: st.lead, L: [...st.slots.map(loadOf), loadOf(hand)], t: Date.now() });
     setAt(i, signOf(now));
     toast(`${partyName(i)} saved${acct ? ' (in this app: your game save is not changed)' : ''}`);
-    drawParties();
+    drawParties(); card.draw();
   }
   async function pickParty(i) {
     if (i === at.i) return;
@@ -707,7 +709,7 @@ export async function teamView() {
   // Team Lab: the least HP each unit's gear has to reach, for both ways of choosing gear
   const hpMin = () => +store.get('team.hpMin', 30000) || 0;
   const hpRow = () => h('div.apk', { role: 'group', 'aria-label': 'Least HP for each unit' }, h('p.apk-l', 'Least HP for each unit'), h('div.lab-f',
-    h('div.lab-c', [0, 20000, 30000, 40000, 50000].map(v => h('button.chip', { type: 'button', 'aria-pressed': String(hpMin() === v), onclick() { store.set('team.hpMin', v); ctlFor = null; drawCtl(); gearSig = null; drawGear(); } }, v ? fmt.num(v) : 'No minimum'))),
+    h('div.lab-c', [0, 20000, 30000, 40000, 50000].map(v => h('button.chip', { type: 'button', 'aria-pressed': String(hpMin() === v), onclick() { store.set('team.hpMin', v); ctlFor = null; drawCtl(); gearSig = null; drawGear(); card.draw(); } }, v ? fmt.num(v) : 'No minimum'))),
     h('p.fine', 'Gear gives up damage until each unit has this much HP. If nothing reaches it, the unit gets as close as it can. To change gear already on, press "Equip this party" again.')));
   // which build is worn, in the words of the button that made it
   const DEEP = 'Deep pick', madeBy = n => (n === BUILD ? 'Equip this party' : n === DEEP ? 'Deep search' : n);
@@ -779,6 +781,26 @@ export async function teamView() {
       put(gearEl, h('details.tgear-box', { open: was || null }, h('summary.sh.tready-h', h('span.gem', { 'aria-hidden': 'true' }), h('span.sh-t', 'Gear for this party'), h('span.pill', { 'data-tone': 'gold' }, `${list.length} equipped`)), el));
     });
   }
+  /* ---------- Team Lab: the results card and the comparison (lab-score.js, lab-card.js) ---------- */
+  // the planner opens on the leader, jobs and turns the card was worked out with
+  function planTurns() { card.results()?.carry(); save(); location.hash = `#/turns?u=${[...st.slots, st.friend?.auto ? null : st.friend].filter(Boolean).map(m => m.id).join(',')}${st.ev ? `&ev=${encodeURIComponent(st.ev)}&d=${st.d ?? EV.groups.length - 1}${st.race != null ? `&race=${st.race}` : ''}` : `&race=${planRace()}`}&gear=${st.slots.some(m => m && wearing(m)) ? 'team' : 'sig'}`; }
+  const chosen = l => l.filter(m => m && !m.auto), scoreEl = h('div.lab-score');
+  const others = () => {
+    const wears1 = l => l.some(Boolean) && l.filter(Boolean).every(wearing), out = [], on = chosen([...st.slots, st.friend]);
+    // the same units in the other gear they still have
+    for (const n of new Set(on.flatMap(m => (m.builds || []).filter(wears).map(b => b.n)))) {
+      const pick1 = m => { const b = (m.builds || []).findIndex(x => x.n === n && wears(x)); return b < 0 ? m : { ...m, b, totals: null }; };
+      if (!n || on.every(m => pick1(m).b === (m.b || 0) || pick1(m) === m)) continue;
+      out.push({ id: `b${n}`, name: `This party in "${madeBy(n)}" gear`, make: () => { const l = on.map(pick1); return { list: l, lead: l[on.indexOf(st.slots[st.lead ?? -1])] || null }; }, use() { for (const m of on) { m.b = pick1(m).b || 0; m.job = m.builds[m.b]?.job; delete m.totals; } draw(); } });
+    }
+    const make = c => ({ list: chosen([...c.slots, c.friend]), lead: c.slots[c.lead ?? -1] || null });
+    for (let i = 0; i < BOXES; i++) { if (i === at.i && !changed()) continue; const c = partyContent(i); if (!wears1(c.slots)) continue; out.push({ id: `p${i}`, name: i === at.i ? `${partyName(i)} as last saved` : partyName(i), make: () => make(partyContent(i)), use: i === at.i ? null : () => pickParty(i) }); }
+    for (const t of readTeams()) { const c = () => { const slots = fiveOf(k => parseM(t.u[k])), friend = parseF(t.fr, t.fa ?? '0'); slots.forEach((m, k) => restore(m, t.L?.[k])); restore(friend, t.L?.[T.slots]); return { slots, friend, lead: t.ld ?? null }; }; if (wears1(c().slots)) out.push({ id: `t${t.id}`, name: t.name, make: () => make(c()), use: () => loadTeam(t) }); }
+    return out;
+  };
+  const card = partyCard(scoreEl, { group, others, hpMin, plan: planTurns,
+    now: () => ({ name: partyName(at.i), list: chosen([...st.slots, st.friend]), lead: st.slots[st.lead ?? -1] || null, note: st.friend?.auto ? `${st.friend.name} is only a suggested friend, so isn't counted. Choose a friend yourself to include one.` : null }),
+    fight: () => { const g = fight(), boss = g?.bosses?.length ? fromFight(EV, st.d ?? EV.groups.length - 1, st.race) : null; return { boss, race: planRace(), raceAsked: st.race, title: boss ? `against ${EV.title}` : planRace() ? `against ${RACES[planRace() - 1]}` : 'for any fight' }; } });
   /* ---------- Team Lab: the deep search (lab-deep.js) ---------- */
   const deep = { on: !!store.get('team.deep', false), need: null, needFor: null, stop: null, res: null }, deepEl = h('div.lab-find');
   const JOBS3 = [['T', 'Physical cover'], ['W', 'Magic cover'], ['H', 'Healing'], ['R', 'Auto-revive']];
@@ -1357,7 +1379,7 @@ export async function teamView() {
     put(leadEl,
       h('p.ab-t', 'The unit you set as party leader gives its leader skill to the party (in FFBE only NV forms have one). Choose the leader:'),
       h('div.tl-pick', { role: 'radiogroup', 'aria-label': 'Party leader' }, members.map((x, k) => h('button.chip', { type: 'button', role: 'radio', 'aria-checked': String(x === at), 'aria-pressed': String(x === at),
-        onclick() { st.lead = x.i; save(); drawLeader(); drawParties(); } }, img(x.m.u.icon, '', { w: 28, h: 19 }), x.m.name, skills[k] ? h('span.tl-star', { title: 'Has a leader skill' }, '★') : null))),
+        onclick() { st.lead = x.i; save(); drawLeader(); drawParties(); card.draw(); } }, img(x.m.u.icon, '', { w: 28, h: 19 }), x.m.name, skills[k] ? h('span.tl-star', { title: 'Has a leader skill' }, '★') : null))),
       !L ? h('p.dim', `${at.m.name}${String(at.m.tier).startsWith('NV') ? ' has no leader skill.' : ' has no leader skill at this form: only NV forms have one.'}${withSkill.length ? ' Members marked ★ have one.' : ''}`)
         : [h('div.tl-skill', h('p.ab-h', h('span.ab-n', nm(L.name)), h('span.pill', { 'data-tone': 'nv' }, 'Leader skill')), h('ul.effects', lines.map(e => h('li', e))),
             L.from === 'wiki' ? h('p.fine', 'Wording from the unit\'s wiki page: the game data has no English text for it.') : null),
@@ -1378,7 +1400,7 @@ export async function teamView() {
     why('Five units plus a friend\'s. Add units yourself, or press Auto-pick to fill the party from your units (your save first, then My box). Tap a unit to change its copy and its whole build. Auto-pick also equips each unit with the best gear for its job. Pick an event to build for its bosses and its rules on who can join. Every level is read from the units\' own skills, so treat it as a guide.'),
     jumpBar([['t-party', 'Party'], ['t-lead', 'Leader'], ['t-event', 'Event'], ['t-cover', 'Coverage'], ['t-dmg', 'Damage'], ['t-stats', 'Stats'], ['t-weak', 'Weak spots'], ['t-why', 'Why each one'], ['t-how', 'How it works']]),
     section('t-party', 'Your party', 'gold', status,
-      h('div.tphead', lookPicker('party'), motionEl), floorEl, partiesEl, ctlEl, gearEl, readyEl), // over the units: background left, animation right
+      h('div.tphead', lookPicker('party'), motionEl), floorEl, scoreEl, partiesEl, ctlEl, gearEl, readyEl), // over the units: background left, animation right
     section('t-lead', 'Leader skill', 'gold', leadEl),
     section('t-event', 'Build for an event', 'red', evEl),
     section('t-cover', 'What the party covers', 'cyan', covEl),
