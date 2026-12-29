@@ -153,6 +153,8 @@ export function leadOf(K, leader, order, cats) {
 // First that burst, with every attacker's limit burst in it; then how strong the next full bursts are and how soon they come; damage outside
 // them hardly counts, so the turns before are free for protection, buffs and debuffs. A turn the party isn't protected costs up to a fifth.
 export const shielded = l => Math.min(...['p', 'm'].map(k => Math.max(1 - (1 - l.mit.g / 100) * (1 - l.mit[k] / 100), l.cov?.[k]?.r || 0))); // part of the damage taken off on everyone
+const half = f => log => .4 + .6 * Math.min(1, log.filter(f).length / (log.length / 2)), cut70 = k => log => (log.reduce((n, l) => n + Math.min(1, Math.max(1 - (1 - l.mit.g / 100) * (1 - l.mit[k] / 100), l.cov[k]?.r || 0) / .7), 0) / log.length) ** 3;
+const ASK = { p: cut70('p'), m: cut70('m'), h: half(l => l.heal), r: half(l => l.rev), b: half(l => l.weak[0] >= 50 && l.weak[1] >= 50), a: (log, T0, A) => { const l = log.find(l => l.t > T0 && A.every(u => l.hits[u])); return !l ? .7 : l.t - T0 <= 3 ? 1 : .85; } };
 export const hittersOf = (order, goal, K = null) => { const h = K ? order.filter(u => K.units[u].mod) : order, a = h.filter(u => !goal?.jobs?.[u]); return a.length ? a : h.length ? h : order; };
 export function worth(K, order, plan, gear, race, lead, goal = null) {
   const { tot, bad, log, once } = simulate(K, order, plan, gear, race, lead), A = hittersOf(order, goal, K), T0 = goal?.burst || 3; let v = 0, safe = 1; const next = [], tank = {}; for (const u of order) if (goal?.jobs?.[u]) tank[goal.jobs[u]] = 1;
@@ -163,8 +165,8 @@ export function worth(K, order, plan, gear, race, lead, goal = null) {
     // a tank should be the one taking the hits, and a healer should heal, on the turns they aren't bursting
     if (tank.T && !l.cov.p) safe *= .97; if (tank.W && !l.cov.m) safe *= .97; if (tank.H && !l.heal) safe *= .985;
   });
-  // jobs the party has to have done, whoever does them: 40% for never, all of it for every turn
-  for (const n of goal?.need || []) safe *= .4 + .6 * log.filter(l => (n === 'H' ? l.heal : n === 'R' ? l.rev : l.cov[n === 'T' ? 'p' : 'm'])).length / log.length;
+  // jobs the party has to have done, whoever does them: 40% for never, all of it for every turn. Small letters: as strict as the report's own grades (lab-why.js)
+  for (const n of goal?.need || []) if (n in ASK) safe *= ASK[n](log, T0, A); else safe *= .4 + .6 * log.filter(l => (n === 'H' ? l.heal : n === 'R' ? l.rev : l.cov[n === 'T' ? 'p' : 'm'])).length / log.length;
   next.sort((a, b) => b - a).slice(0, 3).forEach((x, i) => { v += x * [.5, .25, .12][i]; });
   // a once-per-battle move has to earn its place: spent for nothing, it is missing later
   return { v: v * safe * .9985 ** once * .97 ** Math.min(bad.length, 40), tot, bad, log };

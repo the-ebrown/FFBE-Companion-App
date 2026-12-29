@@ -80,6 +80,11 @@ Changes to the companion's own files are marked `Team Lab`.
 - Any saved party, saved team, or other gear these units still have can be compared, in the same fight. Bursts within 10% count as the same: repeated searches for one party differ by about that much. One party is called better only when it is behind in none of burst, weak spots and fragile units.
 - Boss DEF and SPR aren't in the data, so there are no turns to kill. With an event chosen, the card says how high the boss's DEF or SPR may be for the first burst to take all its HP.
 
+## How to fix this
+- `lab-fix.js` tries fixes for what the results card calls weak, partly good or fragile: another leader, safer turns, sturdier gear on the fragile units, and one other unit in place of the one the party misses least (never a locked unit or the chosen leader). Each is played on its own with real gear and the same search as the card. Only fixes that make the party safer without adding weak spots are listed, with their price in burst. It takes a minute or two and runs only when asked.
+- Replacements come from the units "Pick units from" allows. Up to 40 are looked at quickly, in two places; the best two get real gear and the full search.
+- "Try it" puts a fix in with the turns it was played on, and "Undo this fix" puts gear, units and turns back. What a party's turns were asked to look after is kept (`lab.wants`), so "Look for better turns" doesn't drop it.
+
 ## How a plan is judged
 - Setup, burst, recover, burst again. The first full burst (turn 3 unless you choose 2 or 4) counts most: every attacker's limit burst in one turn. Then how strong and how soon the next full bursts are.
 - Damage outside those turns hardly counts. A turn where the party takes less than 50% off the damage costs up to a fifth. Once-per-battle moves cost a little, so they aren't wasted.

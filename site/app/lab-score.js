@@ -17,6 +17,9 @@ const usable = (K, order, p) => !!p && Object.keys(p).length === TURNS && Object
 // the plans that had that full search, so two parties are only compared after the same effort. A plan changed since then isn't one of them
 const mark = p => { let n = 7; for (const c of JSON.stringify(p)) n = Math.imul(n, 31) + c.charCodeAt(0) | 0; return n; };
 const isSure = (k, p) => (store.get('lab.sure', {}) || {})[k] === mark(p);
+// what a party's turns were asked to look after (lab-fix.js), so a later search doesn't give it up again
+const wantsOf = k => (store.get('lab.wants', {}) || {})[k] || [];
+const wantIt = (k, l) => { const all = store.get('lab.wants', {}) || {}; delete all[k]; if (l.length) all[k] = l; const n = Object.keys(all); while (n.length > 40) delete all[n.shift()]; store.set('lab.wants', all); };
 const makeSure = (k, p) => { const all = store.get('lab.sure', {}) || {}; delete all[k]; all[k] = mark(p); const l = Object.keys(all); while (l.length > 40) delete all[l.shift()]; store.set('lab.sure', all); };
 
 // one search, away from the page
@@ -27,33 +30,35 @@ function look(msg, hold) {
 
 /** list: Team Builder members in the order they act; lead: the chosen leader, or null for the one that helps most; boss: from lab-boss.js, or null with race 0-12.
  *  find: false (only turns that are known), true (search when there are none), 'more' (search on from the known ones)
+ *  need: what the turns must look after (see worth in lab-sim.js), or null for what they were found with; start: turns to begin from; keep: false leaves the kept turns alone until keep() of the results
  *  -> { problem: words } | { ask: true } when turns have to be searched first | the results | null when stopped */
-export async function scoreParty(list, { lead = null, boss = null, race = 0, raceAsked = null, find = false, hold = () => {}, search = look }) {
+export async function scoreParty(list, { lead = null, boss = null, race = 0, raceAsked = null, find = false, need = null, start = null, keep = true, hold = () => {}, search = look }) {
   if (!list.length) return { problem: 'Add units to see how the party does.' };
   const { K, of, order, by: B0, leader } = await kitsOf(list, lead), out = list.filter(m => !of.has(m)), names = l => l.map(m => m.name).join(', ');
   if (out.length) return { problem: `${names(out)} can't be played here: only Neo Vision+ units have their moves on record.` };
   const { gearOf } = await import('./lab-gearof.js'), gear = {}, jobs = {}, bare = [];
   for (const m of list) { const u = of.get(m), g = await gearOf(m, !!K.units[u].mag); if (!g) { bare.push(m); continue; } gear[u] = g; const j = m.builds[m.b || 0].job; if (j && !'PM'.includes(j)) jobs[u] = j; }
   if (bare.length) return { problem: `${names(bare)} ${bare.length > 1 ? 'have' : 'has'} no gear on. Press "Equip this party" first.` };
-  const at = { order, race: boss ? boss.race : race, ev: boss?.key || null, d: boss?.d ?? 0, gear: 'team', turns: TURNS, burst: BURST, jobs }, key = planKey(at), foe = boss?.sim || race, goal = { burst: BURST, jobs }, run = p => simulate(K, order, p, gear, foe, B0);
-  let plan = plans()[key]; if (!usable(K, order, plan)) plan = null;
+  const at = { order, race: boss ? boss.race : race, ev: boss?.key || null, d: boss?.d ?? 0, gear: 'team', turns: TURNS, burst: BURST, jobs }, key = planKey(at), foe = boss?.sim || race, goal = { burst: BURST, jobs, need: [...new Set([...(need || []), ...wantsOf(key)])] }, run = p => simulate(K, order, p, gear, foe, B0);
+  let plan = plans()[key]; if (!usable(K, order, plan)) plan = null; if (!usable(K, order, start)) start = null;
   let r = plan && run(plan);
   if (!r || r.bad.length || !isSure(key, plan) || find === 'more') {
     if (!find) return { ask: true };
     const stops = [], more = find === 'more'; hold(() => { for (const f of stops) f(); });
     const go = (start, ms, seed) => search({ K: { units: Object.fromEntries(order.map(u => [u, K.units[u]])), races: K.races, tap: K.tap }, order, gear, race: foe, lead: B0, was: null, o: { goal, turns: TURNS, ms, shore: true, seed, start } }, f => stops.push(f));
-    const v = p => worth(K, order, p, gear, foe, B0, goal).v, all = plan ? [{ plan, v: v(plan) }] : [], add = l => { if (l.some(x => !x)) return false; for (const x of l) all.push({ plan: x.plan, v: v(x.plan) }); all.sort((x, y) => y.v - x.v); return true; };
+    const v = p => worth(K, order, p, gear, foe, B0, goal).v, from = start || (need ? plan : null), all = [plan, start].filter(Boolean).map(p => ({ plan: p, v: v(p) })), add = l => { if (l.some(x => !x)) return false; for (const x of l) all.push({ plan: x.plan, v: v(x.plan) }); all.sort((x, y) => y.v - x.v); return true; };
     const at0 = more ? Math.floor(Math.random() * 1e9) : 1, n = Math.max(2, Math.min(4, (globalThis.navigator?.hardwareConcurrency || 4) - 2)), four = f => Promise.all(Array.from({ length: n }, (_, i) => f(i)));
-    if (!add(await four(i => go(null, LOOK, at0 + i)))) return null;
+    if (!add(await four(i => go(i % 2 ? from : null, LOOK, at0 + i)))) return null;
     const best = all.slice(0, 2); if (!add(await four(i => go(best[i % 2].plan, POLISH, at0 + n + i)))) return null;
-    plan = all[0].plan; r = run(plan); keepPlan(key, plan); makeSure(key, plan);
+    plan = all[0].plan; r = run(plan); if (keep) { keepPlan(key, plan); makeSure(key, plan); }
   }
   const b = r.log[BURST - 1], A = hittersOf(order, goal, K), again = r.log.find(l => l.t > BURST && A.every(u => l.hits[u])), nameOf = u => list[order.indexOf(u)].name, R = report(K, order, plan, gear, foe, B0, goal, boss);
   const who = list.map((m, i) => { const u = order[i], g = gear[u]; return { id: m.id, name: m.name, icon: m.u?.icon, friend: !!m.friend, lead: u === leader, job: jobs[u] || '', hp: g.st[0], stat: Math.round(g.e[0]), mag: !!K.units[u].mag, share: b.d ? (b.hits[u]?.d || 0) / b.d : 0, b: g.b }; });
+  const put = () => { const was = [plans()[key], (store.get('lab.sure', {}) || {})[key], wantsOf(key)]; keepPlan(key, plan); makeSure(key, plan); wantIt(key, goal.need); return () => { if (was[0]) { keepPlan(key, was[0]); if (was[1] === mark(was[0])) makeSure(key, was[0]); } wantIt(key, was[2]); }; };
   // what the burst turn lacks, and for whom
   const gaps = [], miss = (text, f) => { const l = Object.entries(b.hits).filter(([, x]) => f(x)).map(([u]) => nameOf(u)); if (l.length) gaps.push([text, l.length === Object.keys(b.hits).length && l.length > 1 ? 'everyone' : l.join(', ')]); };
   miss('No ATK or MAG buff', x => !x.buff); miss('No LB damage buff', x => !x.lb); miss('No leader boost', x => !x.lead); miss('No element, so imperils don\'t help', x => !x.els.length); miss('Weak or no imperil', x => x.els.length && x.res < 100); miss('No weapon debuff', x => !x.imp); miss('Chain ends before its cap', x => x.chain < x.cap * .9);
-  return { who, leader: nameOf(leader), burst: b.d, all: r.tot.reduce((n, d) => n + d, 0), again: again ? { t: again.t, d: again.d } : null, turns: TURNS, at: BURST, low: [...who].sort((x, y) => x.hp - y.hp)[0], cut: Math.min(...r.log.map(shielded)), report: R, weak: R.filter(x => !x.ok), part: R.filter(x => x.ok === 1), gaps,
+  return { who, leader: nameOf(leader), burst: b.d, all: r.tot.reduce((n, d) => n + d, 0), again: again ? { t: again.t, d: again.d } : null, turns: TURNS, at: BURST, low: [...who].sort((x, y) => x.hp - y.hp)[0], cut: Math.min(...r.log.map(shielded)), report: R, raw: { K, order, plan, gear, foe, by: B0, goal }, keep: put, weak: R.filter(x => !x.ok), part: R.filter(x => x.ok === 1), gaps,
     // the damage formula divides by the boss's DEF or SPR, which isn't in the data: the most it can have for the burst to take all its HP
     wall: boss?.hp && b.d ? { hp: boss.hp, def: r.tot.slice(0, BURST).reduce((n, d) => n + d, 0) / boss.hp } : null,
     // the Turn planner opens on the same leader, jobs and turns

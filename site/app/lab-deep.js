@@ -9,7 +9,8 @@ import { bestTeams, leadsBy, sameUnit, doneOn } from './lab-team.js';
 import { report } from './lab-why.js';
 
 // a few searches at a time, each away from the page
-function crew(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))) {
+export function crew(most = 6) {
+  const n = Math.max(2, Math.min(most, (navigator.hardwareConcurrency || 4) - 2));
   const free = Array.from({ length: n }, () => new Worker(ownScript('app/lab-worker.js'), { type: 'module' })), queue = [], all = [...free]; let over = false;
   const next = () => { while (!over && free.length && queue.length) { const w = free.pop(), { msg, ok, no } = queue.shift(); w.onerror = () => no(new Error('The search could not run in this browser.')); w.onmessage = ({ data }) => { if (data.p != null) return; free.push(w); if (data.error) no(new Error(data.error)); else ok(data.done); next(); }; w.postMessage(msg); } };
   return { do: msg => new Promise((ok, no) => { queue.push({ msg, ok, no }); next(); }), end() { over = true; for (const w of all) w.terminate(); } };

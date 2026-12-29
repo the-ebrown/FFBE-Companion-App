@@ -1,19 +1,21 @@
 // lab-card.js (Team Lab): the Team Builder's results card, and two parties side by side. The numbers come from lab-score.js.
 import { h, put, fmt, img, toast } from './core.js';
+import { findFixes, fixable } from './lab-fix.js';
 import { scoreParty, verdict, weigh, differ, FRAGILE, TIE } from './lab-score.js';
 
 const qa = d => (d >= 1e16 ? `${fmt.num(Math.round(d / 1e15))} Qa` : d > 0 ? `${(d / 1e15).toFixed(1)} Qa` : 'none'), pc = x => `${Math.round(x * 100)}%`;
 const MARK = [['✕', 'Weak'], ['△', 'Partly'], ['✓', 'Good']];
 const mark = ok => h('span.lab-mk', { title: MARK[ok][1], 'aria-label': MARK[ok][1] }, MARK[ok][0]);
 
-/** el: where it draws. now() -> { name, list, lead, note }; fight() -> { boss, race, raceAsked, title }; others() -> [{ id, name, make() -> { list, lead }, use() }]; hpMin() -> number; group: the page's own frame; plan(): opens the Turn planner */
-export function partyCard(el, { now, fight, others, hpMin, group, plan }) {
+/** el: where it draws. now() -> { name, list, lead, note }; fight() -> { boss, race, raceAsked, title }; others() -> [{ id, name, make() -> { list, lead }, use() }]; hpMin() -> number; group: the page's own frame; fixer: { may, make, dress, use } for lab-fix.js; plan(): opens the Turn planner */
+export function partyCard(el, { now, fight, others, hpMin, group, plan, fixer }) {
   let sig = null, n = 0, halt = null, mine = null, busy = '', vs = null; // vs: { id, name, s, diff }
+  let fix = null; // the fixes found: { sig: the party they are for, rows, notes, on: the one that is in, sigOn, undo }
   const signOf = (p, f) => JSON.stringify([p.list.map(m => [m.id, m.cp, m.builds?.[m.b || 0]]), p.list.indexOf(p.lead), f.boss?.key, f.boss?.d, f.raceAsked, f.race]);
   const stop = () => { n++; halt?.(); halt = null; busy = ''; };
   async function draw() {
     const p = now(), s = signOf(p, fight()); if (s === sig) { show(); return; }
-    stop(); sig = s; mine = null; const other = vs?.id; vs = null; await work(false); if (other && sig === s && mine?.who) await against(other, false);
+    stop(); sig = s; mine = null; if (fix?.put) { fix.sigOn = s; fix.put = false; } else if (fix && !(fix.on && s === fix.sigOn) && !(!fix.on && s === fix.sig)) fix = null; const other = vs?.id; vs = null; await work(false); if (other && sig === s && mine?.who) await against(other, false);
   }
   // one party's results; find as in scoreParty
   async function score(p, find) { return scoreParty(p.list, { ...fight(), lead: p.lead, find, hold: f => { halt = f; } }); }
@@ -30,11 +32,24 @@ export function partyCard(el, { now, fight, others, hpMin, group, plan }) {
     catch (e) { console.error(e); if (me !== n) return; busy = ''; vs = null; toast('The parties could not be compared.'); }
     show();
   }
+  async function lookFixes() {
+    const me = ++n, p = now(), s = mine; vs = null; fix = { sig, rows: [], notes: [] }; const f = fix, say = t => { if (me !== n) return; busy = `${t}…`; show(); }; say('Starting');
+    try {
+      const r = await findFixes({ p, s, fight: fight(), hpMin: hpMin(), may: fixer.may(), make: fixer.make, dress: fixer.dress, step: say, hold: x => { halt = x; }, found: l => { if (me === n) { f.rows = [...l]; show(); } } });
+      if (me !== n || !r) return; f.rows = r.fixes; f.notes = r.notes; f.done = true;
+    } catch (e) { console.error(e); if (me !== n) return; toast('The fixes could not be tried.'); f.done = true; }
+    busy = ''; halt = null; show();
+  }
+  // puts a fix in the party, with the turns it was tried on; undo puts both back
+  function tryFix(x) {
+    stop(); const back = x.s.keep(); fix.on = x; fix.put = true; const undo = fixer.use(now().list, x.list, x.lead);
+    fix.undo = () => { stop(); back(); const f = fix; f.on = null; f.sigOn = null; sig = null; undo(); draw(); }; sig = null; draw();
+  }
   const btn = (t, fn, cls = '') => h(`button.btn.sm${cls}`, { type: 'button', onclick: fn }, t);
   const tile = (label, big, small, ok = null) => h('li', { 'data-ok': ok == null ? null : String(ok) }, h('span.dim', label), h('b', big), small ? h('span.small.dim', small) : null);
   function show() {
     const p = now(), min = hpMin(), line = min || FRAGILE; if (!p.list.length) { put(el); return; }
-    const wait = busy ? h('div.lab-go', btn('Stop', () => { stop(); if (vs && !vs.s) vs = null; show(); }), h('span.lab-live.small', { role: 'status' }, busy)) : null;
+    const wait = busy ? h('div.lab-go', btn('Stop', () => { stop(); if (vs && !vs.s) vs = null; if (fix && !fix.on && !fix.done) { if (fix.rows.length) { fix.done = true; fix.notes = ['Stopped before everything was tried.']; } else fix = null; } show(); }), h('span.lab-live.small', { role: 'status' }, busy), fix && !fix.on && !fix.done ? h('span.small.dim', 'A minute or two in all. Fixes appear as they are found.') : null) : null;
     if (!mine?.who) { put(el, group('Results', 'gold', null, null, wait || (mine?.ask ? h('div.lab-go', btn('Check this party', () => work(true), '.gold'), h('span.small.dim', 'Finds its best turns with this gear. About 20 seconds.')) : h('p.dim', mine?.problem || 'Reading the party…')))); return; }
     const s = mine, v = verdict(s, min), f = fight();
     put(el, group('Results', 'gold', null, null,
@@ -47,8 +62,20 @@ export function partyCard(el, { now, fight, others, hpMin, group, plan }) {
       s.wall ? h('p.small', `By the damage formula, this takes the boss's ${fmt.compact(s.wall.hp)} HP by turn ${s.at} unless its DEF or SPR, after breaks, is over ${fmt.compact(Math.floor(s.wall.def))}. The real value isn't in the data.`) : null,
       p.note ? h('p.small.dim', p.note) : null,
       h('details.lab-all', h('summary', 'Everything checked'), h('ul.lab-ready', s.report.map(x => h('li', { 'data-ok': String(x.ok) }, mark(x.ok), h('span', h('b', x.name), h('span.dim', x.text)))))),
-      wait || h('div.lab-go', compareWith(), btn('Look for better turns', () => { vs = null; work('more'); }, '.ghost'), btn('See the turns', plan, '.ghost')),
+      fixes(s, min),
+      wait || h('div.lab-go', !fix && fixable(s, min) ? btn('How to fix this', lookFixes, '.gold') : null, compareWith(), btn('Look for better turns', () => { vs = null; if (!fix?.on) fix = null; work('more'); }, '.ghost'), btn('See the turns', plan, '.ghost')),
       vs ? versus(p, s, min) : null));
+  }
+  function fixes(s, min) {
+    if (!fix) return null; const word = ['weak', 'partly', 'good'], x = fix.on;
+    if (x) return h('div.lab-fixed', { role: 'status' }, h('p', h('b', 'Fix in place: '), `${x.title}. Save the party to keep it.`), h('div.lab-go', btn('Undo this fix', fix.undo), !busy && fixable(s, min) ? btn('Look for more fixes', lookFixes, '.ghost') : null));
+    const price = d => (Math.abs(d) <= TIE ? `About the same burst (${d < 0 ? '−' : '+'}${pc(Math.abs(d))})` : d < 0 ? `${pc(-d)} less burst` : `${pc(d)} more burst`);
+    const row = (x, i) => h('li', h('div.lab-ph', h('b', x.title), h('b.lab-pg', qa(x.s.burst))), h('ul',
+      h('li.lab-ok', x.c.better.map(([n, a, b]) => `${n}: ${word[a]} → ${word[b]}`).concat(x.c.frail[1] < x.c.frail[0] ? [`fragile units: ${x.c.frail[0]} → ${x.c.frail[1]}`] : [], Math.abs(x.c.cut[1] - x.c.cut[0]) > .05 ? [`worst turn: ${pc(x.c.cut[0])} → ${pc(x.c.cut[1])} less damage`] : []).join('; ')),
+      x.c.worse.length ? h('li.lab-wk', x.c.worse.map(([n, a, b]) => `${n}: ${word[a]} → ${word[b]}`).join('; ')) : null,
+      h('li', `${price(x.c.burst)}. Lowest HP ${fmt.num(x.c.hp[1])}${x.c.hp[1] === x.c.hp[0] ? ', as now' : `, was ${fmt.num(x.c.hp[0])}`}.`), h('li.dim', x.text)), btn('Try it', () => tryFix(x), i || busy ? '' : '.gold'));
+    return h('section.lab-find', { 'aria-label': 'How to fix this' }, h('h3', 'How to fix this'), fix.rows.length ? [h('p.small.dim', 'Each one was played on its own in this fight. Best trade first.'), h('ol.lab-pull', fix.rows.map(row))] : fix.done ? h('p', 'Nothing tried here made this party safer.') : null,
+      fix.done ? [fix.notes.map(t => h('p.small.dim', t)), h('div.lab-go', btn('Close the fixes', () => { fix = null; show(); }, '.ghost'))] : null);
   }
   function compareWith() {
     const l = others(); if (!l.length) return h('span.small.dim', 'Save another party or team to compare it with this one.');

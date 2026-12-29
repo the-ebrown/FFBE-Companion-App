@@ -706,6 +706,14 @@ export async function teamView() {
   }
   /* ---------- gear: the best set for each member's job (gearview.js) ---------- */
   let gearN = 0;
+  // a member with the gear that was picked, beside the unit's own builds, never over them
+  function dressed(m, g, cp) {
+    // a weapon it picks again keeps the enhancements the reader gave it
+    const had = (m.builds || []).flatMap(b => Object.entries(b.en || {}).map(([s, e]) => [b.eq?.[s], e])).filter(x => x[0]);
+    for (const s of ['1', '2']) { const e = had.findLast(x => x[0] === g.build.eq?.[s]); if (e) (g.build.en ??= {})[s] = [...e[1]]; }
+    const l = (m.builds || []).filter(b => b.n !== BUILD && Object.keys(b).some(k => k !== 'n'));
+    return { cp: m.cp ?? cp, builds: [...l, g.build], b: l.length };
+  }
   // Team Lab: the least HP each unit's gear has to reach, for both ways of choosing gear
   const hpMin = () => +store.get('team.hpMin', 30000) || 0;
   const hpRow = () => h('div.apk', { role: 'group', 'aria-label': 'Least HP for each unit' }, h('p.apk-l', 'Least HP for each unit'), h('div.lab-f',
@@ -747,14 +755,7 @@ export async function teamView() {
       got = await gearParty(list, { mode: st.gear, lead: st.slots[st.lead ?? -1] || null, keep: stays, jobOf: m => jobOf(m, c), hpMin: hpMin(), stopped: () => me !== gearN, cap: capOn() ? CAP : null, rule: rule(), ctx: c, ev: gearFight(), friend: st.friend, copyOf, onStep: (i, n, m) => { if (me === gearN) say(`Choosing gear: ${m.name} (${i + 1} of ${n})…`); } });
     } catch (e) { console.error(e); put(gearEl); toast('The gear could not be chosen.'); return; }
     if (me !== gearN || !got) return; // asked again meanwhile
-    for (const [m, g] of got) {
-      // beside the unit's own builds, never over them
-      // a weapon it picks again keeps the enhancements the reader gave it
-      const had = (m.builds || []).flatMap(b => Object.entries(b.en || {}).map(([s, e]) => [b.eq?.[s], e])).filter(x => x[0]);
-      for (const s of ['1', '2']) { const e = had.findLast(x => x[0] === g.build.eq?.[s]); if (e) (g.build.en ??= {})[s] = [...e[1]]; }
-      const l = (m.builds || []).filter(b => b.n !== BUILD && Object.keys(b).some(k => k !== 'n'));
-      m.cp ??= copyOf(m); m.builds = [...l, g.build]; m.b = l.length; delete m.totals;
-    }
+    for (const [m, g] of got) Object.assign(m, dressed(m, g, copyOf(m)), { totals: undefined });
     await draw();
     if (!quiet) undoToast(`Gear chosen for ${got.size} unit${got.size === 1 ? '' : 's'}, ${vsText()}`, () => { for (const [m, b, i, j] of was) { m.builds = b; m.b = i; m.job = j; delete m.totals; } draw(); });
   }
@@ -798,7 +799,21 @@ export async function teamView() {
     for (const t of readTeams()) { const c = () => { const slots = fiveOf(k => parseM(t.u[k])), friend = parseF(t.fr, t.fa ?? '0'); slots.forEach((m, k) => restore(m, t.L?.[k])); restore(friend, t.L?.[T.slots]); return { slots, friend, lead: t.ld ?? null }; }; if (wears1(c().slots)) out.push({ id: `t${t.id}`, name: t.name, make: () => make(c()), use: () => loadTeam(t) }); }
     return out;
   };
-  const card = partyCard(scoreEl, { group, others, hpMin, plan: planTurns,
+  // fixes are tried on copies; the party changes only when one is put in, and that gives back the way to undo it
+  const fixer = {
+    may() { const ids = new Set(allowed(poolFor(st.pool, 1)).map(m => m.id)); return id => ids.has(id) || ids.has(String(D.ui.shiftOf?.[id] || '')); },
+    make(id, old) { const m = parseM(`${id}~NV3`); return m && Object.assign(m, { cp: { f: 'NV+', lv: 130, ex: 3, full: 1 }, owned: ownedUnitIds().has(id) }, old.friend ? { friend: true, auto: false } : {}); },
+    async dress(list, { lead, only, hpMin: hp }) {
+      const { gearParty } = await import('./lab-units.js'), c = ctx(needsNow()), copyOf = m => m.cp || planCopy(m);
+      const got = await gearParty(list, { mode: st.gear === 'no' ? 'all' : st.gear, lead, keep: m => !only.includes(m), jobOf: m => jobOf(m, c), hpMin: hp, cap: capOn() ? CAP : null, rule: rule(), ctx: c, ev: gearFight(), friend: st.friend, copyOf });
+      return list.map(m => { const g = got?.get(m); return g ? { ...m, ...dressed(m, g, copyOf(m)), totals: undefined } : m; });
+    },
+    use(old, list, lead) {
+      const was = { slots: st.slots.slice(), friend: st.friend, lead: st.lead }, to = m => list[old.indexOf(m)] || m; gearN++;
+      st.slots = st.slots.map(m => m && to(m)); if (st.friend && !st.friend.auto) st.friend = to(st.friend); if (!lead) st.lead = null; friendFor = null; draw();
+      return () => { gearN++; st.slots = was.slots; st.friend = was.friend; st.lead = was.lead; friendFor = null; draw(); };
+    } };
+  const card = partyCard(scoreEl, { group, others, hpMin, plan: planTurns, fixer,
     now: () => ({ name: partyName(at.i), list: chosen([...st.slots, st.friend]), lead: st.slots[st.lead ?? -1] || null, note: st.friend?.auto ? `${st.friend.name} is only a suggested friend, so isn't counted. Choose a friend yourself to include one.` : null }),
     fight: () => { const g = fight(), boss = g?.bosses?.length ? fromFight(EV, st.d ?? EV.groups.length - 1, st.race) : null; return { boss, race: planRace(), raceAsked: st.race, title: boss ? `against ${EV.title}` : planRace() ? `against ${RACES[planRace() - 1]}` : 'for any fight' }; } });
   /* ---------- Team Lab: the deep search (lab-deep.js) ---------- */
