@@ -7,22 +7,22 @@ export const NEEDS = [['T', 'Physical cover', 'Someone covers physical hits, on 
 // both Brave Shift forms of a unit, and a second copy, are one unit
 export const sameUnit = (K, u) => String(K.units[u].uid).slice(0, -2);
 const TIME = { look: 200, scan: 110, close: 700, duel: 1600, last: 8000 }; // milliseconds a party gets
-const KEEP = { looks: 60, starts: 3, close: 8, final: 2, again: 50 }; // again: who is still tried after a party's first full round
+const KEEPS = { looks: 60, starts: 3, close: 8, final: 2, again: 50 }; // again: who is still tried after a party's first full round
 
 // a unit's burst with everything usual up: only to choose who is tried first
 export function strength(U, g, lead) {
   if (!U.mod || !g) return 0; const e = g.e, kill = 1 + e[4].reduce((a, b) => a + b, 0) / 1200;
-  return (e[0] + 1007 * (lead + 1000) / 100) ** 2 * U.mod * e[2] * Math.min(8, e[3]) * (1 + e[1] / 100) * kill;
+  return (e[0] + (g.base || 1007) * (lead + 1000) / 100) ** 2 * U.mod * e[2] * Math.min(8, e[3]) * (1 + e[1] / 100) * kill;
 }
 // how many turns each asked-for job is done: { T: 7, ... }
 export const doneOn = log => ({ T: log.filter(l => l.cov.p).length, W: log.filter(l => l.cov.m).length, H: log.filter(l => l.heal).length });
 
 /** K: kits with every unit; units: who may join; quick(u): gear for the search; size: 5 or 6; need: ['T', 'W', 'H']; mine: the party now, or null, with its turns and jobs, so it is compared at its best;
- *  leads(order) -> { lead, by: { unit: % } }; gearFor(order, jobs, lead) -> real gear or null; keep: who has to stay; ok(order): may this party go; arrange(order, lead) -> the same units in the order they will act; pool: { do(msg), end() }; hold(f): f stops it
+ *  leads(order) -> { lead, by: { unit: % } }; gearFor(order, jobs, lead) -> real gear or null; keep: who has to stay; ok(order): may this party go; arrange(order, lead) -> the same units in the order they will act; pool: { do(msg), end() }; fast: one party to work on, and one that gets real gear; hold(f): f stops it
  *  -> { list: [{ order, jobs, lead, by, gear, plan, tot, log, v, mine }], tried } best first, or null when stopped */
-export async function bestTeams({ K, units, quick, size = 5, need = [], mine = null, minePlan = null, mineJobs = null, leads, gearFor, pool, keep = [], ok = () => true, arrange = o => o, race = 0, turns = 8, burst = 3, time = 1, step = () => {}, hold = () => {} }) {
+export async function bestTeams({ K, units, quick, size = 5, need = [], mine = null, minePlan = null, mineJobs = null, leads, gearFor, pool, keep = [], ok = () => true, arrange = o => o, race = 0, turns = 8, burst = 3, time = 1, fast = false, step = () => {}, hold = () => {} }) {
   let gone = false, tried = 0; hold(() => { gone = true; pool.end(); });
-  const id = u => sameUnit(K, u), key = o => [...o].sort().join('+'), G = Object.fromEntries(units.map(u => [u, quick(u)])), all = units.filter(u => G[u]);
+  const KEEP = fast ? { ...KEEPS, starts: 1, final: 1 } : KEEPS, id = u => sameUnit(K, u), key = o => [...o].sort().join('+'), G = Object.fromEntries(units.map(u => [u, quick(u)])), all = units.filter(u => G[u]);
   const play = async (order, plan, ms, { jobs = {}, gear = G, by = leads(order).by, rough = true } = {}) => {
     tried++; const goal = { burst, jobs, need };
     const r = await pool.do({ K: { units: Object.fromEntries(order.map(u => [u, K.units[u]])), races: K.races, tap: K.tap }, order, gear: Object.fromEntries(order.map(u => [u, gear[u]])), race, lead: by, was: null, o: { goal, turns, ms: ms * time, seed: 7, start: plan, rough, shore: !rough } });
@@ -46,11 +46,11 @@ export async function bestTeams({ K, units, quick, size = 5, need = [], mine = n
     first1.sort((a, b) => b.v - a.v);
     // parties to work on: the best ones that differ by at least two units, and the one on the page
     const starts = []; for (const x of first1) { if (starts.length >= KEEP.starts) break; if (starts.every(y => x.order.filter(u => !y.order.includes(u)).length >= 2)) starts.push(x); }
-    const me = first1.find(x => key(x.order) === first); if (me && !starts.includes(me)) starts.push(me);
+    const me = fast ? null : first1.find(x => key(x.order) === first); if (me && !starts.includes(me)) starts.push(me);
     const mineAt = me ? await play(me.order, me.plan, TIME.duel).then(settle) : null; if (gone) return null;
 
     /* ---------- replace the member that matters least, while that helps ---------- */
-    const ended = new Map(), LIMIT = size + 3;
+    const ended = new Map(), LIMIT = fast ? size + 1 : size + 3;
     for (const [s, x0] of starts.entries()) {
       let x = settle(await play(x0.order, x0.plan, TIME.duel)), stuck = new Set(keep), rounds = 0, pool2 = null; if (gone) return null;
       while (stuck.size < size && rounds < LIMIT) {

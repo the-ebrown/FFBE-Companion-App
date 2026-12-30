@@ -4,22 +4,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { GAME } from './lab-node.mjs';
-import { chainLine, vcParts } from '../site/app/fx.js';
+import { chainLine, readFx, vcParts } from '../site/app/fx.js';
 const D = path.join(GAME, 'data'), F = path.join(D, 'gear-fx.json'), fx = JSON.parse(fs.readFileSync(F, 'utf8')), read = f => JSON.parse(fs.readFileSync(f, 'utf8'));
 const add = (l, v) => { if (!l.has(v)) l.set(v, l.size); return l.get(v); }, L = new Map(fx.L.map((t, i) => [t, i])), R = new Map(fx.R.map((t, i) => [t, i])), W = new Map(fx.W.map((t, i) => [t, i]));
 const req = r => { if (!r) return ''; const [k, v] = Array.isArray(r) ? r : [r]; return `${k === 'UNIT_ID' ? 'u' : k === 'SEX' ? 'g' : 'r'}:${[].concat(v).join('|')}`; };
+const want = t => { if (chainLine(t)) return true; const f = readFx(t); return !!(f && (f.ail || f.mpCost || f.mpTurn)); };
+const cap1 = s => s[0].toUpperCase() + s.slice(1).toLowerCase();
 let n = 0;
 for (const k of ['e', 'm']) for (const [id, x] of Object.entries(fx[k])) {
   const f = path.join(D, 'items', `${k}${id}.json`); if (!fs.existsSync(f)) continue;
   const d = read(f), at = k === 'e' ? 1 : 0, has = new Set(x[at].map(String));
-  const put = (t, r) => { if (!chainLine(t)) return; const i = add(L, t), v = r ? [i, add(R, typeof r === 'string' ? r : req(r))] : i; if (!has.has(String(v))) { x[at].push(v); has.add(String(v)); n++; } };
+  const put = (t, r) => { if (!want(t)) return; const i = add(L, t), v = r ? [i, add(R, typeof r === 'string' ? r : req(r))] : i; if (!has.has(String(v))) { x[at].push(v); has.add(String(v)); n++; } };
   for (const t of d.effects || []) put(t);
   for (const g of d.grants || []) if (g.type === 'Passive') for (const t of g.effects || []) put(t, g.req);
+  for (const [el, v] of Object.entries(d.equip?.stats?.status_resist || {})) if (+v > 0) put(`Increase resistance to ${cap1(el)} by ${+v}%`);
 }
 for (const [id, x] of Object.entries(fx.v)) {
   const f = path.join(D, 'visioncards', `${id}.json`); if (!fs.existsSync(f)) continue;
   const has = new Set(x[1].map(String));
-  for (const l of (read(f).skills || []).flatMap(s => s.effects || []).flatMap(t => vcParts(t))) if (chainLine(l.t)) { const v = [add(L, l.t), l.who ? add(W, l.who) : -1]; if (!has.has(String(v))) { x[1].push(v); has.add(String(v)); n++; } }
+  for (const l of (read(f).skills || []).flatMap(s => s.effects || []).flatMap(t => vcParts(t))) if (want(l.t)) { const v = [add(L, l.t), l.who ? add(W, l.who) : -1]; if (!has.has(String(v))) { x[1].push(v); has.add(String(v)); n++; } }
 }
 fx.L = [...L.keys()]; fx.R = [...R.keys()]; fx.W = [...W.keys()]; fx.X = read(path.join(import.meta.dirname, 'lab-ex-abilities.json'));
 // how, more: 1 and 2 also from the game's unit table (data/lab/ways.json); 16 crafted, from something Exvius Offline is known to give or a

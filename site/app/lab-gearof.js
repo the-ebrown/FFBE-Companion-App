@@ -14,7 +14,8 @@ export async function gearOf(L, mag, full = false) {
   const w = ['1', '2'].map(s => B.items.get(`e${b.eq[s]}`)).filter(i => i?.category === 'Weapon'), RN = ['Beasts', 'Avians', 'Aquatics', 'Demons', 'Humans', 'Machinas', 'Dragons', 'Fairies', 'Insects', 'Stones', 'Plants', 'Reapers'];
   const kill = Object.fromEntries((r.more.kill || []).map(k => [k.race.toLowerCase(), k[mag ? 'm' : 'p'].use]));
   const names = [...Object.keys(b.eq).sort().map(s => B.items.get(`e${b.eq[s]}`)?.name), ...(b.mat || []).filter(Boolean).map(id => B.items.get(`m${id}`)?.name), B.vc?.name, B.esper?.name].filter(Boolean);
-  return { e: [r.stats[mag ? 'MAG' : 'ATK'].total, r.more.lbDmg.total, w.length ? w.reduce((n, x) => n + (x.equip.variance ? (x.equip.variance[0] + x.equip.variance[1]) / 2 : 1), 0) / w.length : 1, 4 + Math.min(200, r.more.chain.total) / 100 + r.more.chainX.total / 100, RN.map(k => kill[k.toLowerCase()] || 0)],
-    mpmax: r.stats.MP.total, wt: [...new Set(w.map(x => TYPES.indexOf(x.equip.type) + 1))], i: names, nw: w.length, st: ['HP', 'DEF', 'SPR'].map(k => r.stats[k].total), b, ...(full ? { why: { conds: r.conds, stat: r.stats[mag ? 'MAG' : 'ATK'], lb: r.more.lbDmg } } : {}) };
+  const main = r.stats[mag ? 'MAG' : 'ATK'], base = main.base + main.pot + main.door + main.ex;
+  return { e: [main.total, r.more.lbDmg.total, w.length ? w.reduce((n, x) => n + (x.equip.variance ? (x.equip.variance[0] + x.equip.variance[1]) / 2 : 1), 0) / w.length : 1, 4 + Math.min(200, r.more.chain.total) / 100 + r.more.chainX.total / 100, RN.map(k => kill[k.toLowerCase()] || 0)],
+    base, mpmax: r.stats.MP.total, wt: [...new Set(w.map(x => TYPES.indexOf(x.equip.type) + 1))], i: names, nw: w.length, st: ['HP', 'DEF', 'SPR'].map(k => r.stats[k].total), b, ...(full ? { why: { conds: r.conds, stat: main, lb: r.more.lbDmg } } : {}) };
 }
 

@@ -49,26 +49,45 @@ const leadFor = (s, u) => (typeof s.lead === 'number' ? s.lead : s.lead?.[u] || 
 function hit(s, K, u, t, own = null) {
   const en = k => Math.max(live(s.en, k, t), own ? live(own, k, t) : 0);
   const g = s.g[u], e = g.e, U = K.units[u], m = U.mag ? 'M' : 'P', b = s.b[u], race = s.race;
-  const buff = live(b, U.mag ? 'MAG' : 'ATK', t), stat = e[0] + BASE * (leadFor(s, u) + buff) / 100;
+  const baseStat = !s.classic && g.base ? g.base : BASE;
+  const buff = live(b, U.mag ? 'MAG' : 'ATK', t), stat = e[0] + baseStat * (leadFor(s, u) + buff) / 100;
   let mod = U.mod; for (const k of s.mods[u][m]) mod += live(b, k, t);
   const els = []; if (Array.isArray(U.el)) els.push(...U.el); else if (U.el >= 0) els.push(U.el); else for (let i = 0; i < 8; i++) if (live(b, `imb${i}`, t)) els.push(i);
   let amp = 0, res = 0;
   for (const i of els) { amp += live(b, `amp${m}${i}`, t) + (s.fa && s.fa.end >= t ? s.fa.v[i] : 0); res += en(`res${i}`) + (s.fe && s.fe.end >= t ? s.fe.v[i] : 0); }
   if (els.length) { amp /= els.length; res /= els.length; }
   if (s.boss) res = Math.max(-95, res - (els.length ? els.reduce((n, i) => n + (s.boss.res[i] || 0), 0) / els.length : s.boss.ne || 0)); // the boss's own resistance, or weakness
-  const lb = Math.min(300, e[1]) + live(b, 'LB', t); let imp = Infinity; for (const w of g.wt) imp = Math.min(imp, en(`wt${w}`)); if (!g.wt.length) imp = 0;
+  const lb = Math.min(300, e[1]) + live(b, 'LB', t);
+  const imp = !g.wt.length ? 0 : s.classic ? Math.min(...g.wt.map(w => en(`wt${w}`))) : g.wt.reduce((n, w) => n + en(`wt${w}`), 0) / g.wt.length;
+  const brk = s.classic ? 0 : Math.min(99, en(U.mag ? 'SPR' : 'DEF'));
   const all = live(b, `kill${m}0`, t); let kill = 0;
   if (race.length) { for (const r of race) kill += 1 + (e[4][r - 1] + Math.max(live(b, `kill${m}${r}`, t), all)) / 100; kill /= race.length; }
   else { for (let r = 1; r < 13; r++) kill += 1 + (e[4][r - 1] + Math.max(live(b, `kill${m}${r}`, t), all)) / 100; kill /= 12; }
-  const d = stat * stat * 2.3 * .925 * mod * e[2] * (s.classic ? e[3] : 1) * (1 + lb / 100) * (1 + imp / 100) * (1 + amp / 100) * (1 + res / 100) * kill;
-  return { d, buff, mod, lb, imp, amp, res, kill, els, lead: leadFor(s, u) };
+  const d = stat * stat * 2.3 * .925 * mod * e[2] * (s.classic ? e[3] : 1) * (1 + lb / 100) * (1 + imp / 100) * (1 + amp / 100) * (1 + res / 100) * kill / (1 - brk / 100);
+  return { d, buff, mod, lb, imp, amp, res, kill, els, lead: leadFor(s, u), brk };
 }
 // One chain from everyone's hits: a hit carries on when another unit (or a unit that can chain alone) hit at most 20 frames before. +10%, or
 // +40% on the same frame, and +20% for each element it shares with the hit before; some units add twice that. A solo chain counts as two
 // units sparking: +25% a hit. Each unit's damage stops at its own cap. -> { unit: [average chain at a cap of 4x, 5x, 6x, 7x, 8x] }
 const CAPS = [4, 5, 6, 7, 8];
 function chainOf(list) { // [{ u, U, els, solo }], in party order
-  const all = list.flatMap((x, i) => x.U.fr.map((f, j) => ({ f, i, x, w: x.U.fw[j] }))).sort((a, b) => a.f - b.f || a.i - b.i), out = Object.fromEntries(list.map(x => [x.u, CAPS.map(() => 0)]));
+  const isFin = x => x.U.fr.length <= 4 && !x.solo, chainers = list.filter(x => !isFin(x));
+  let peakF = null, lastF = null;
+  if (list.some(isFin) && (chainers.length > 1 || (chainers.length === 1 && chainers[0].solo))) {
+    const ch = chainers.flatMap((x, i) => x.U.fr.map(f => ({ f, i, x }))).sort((a, b) => a.f - b.f || a.i - b.i);
+    let m = 1, p = null, bestM = 1;
+    for (const h of ch) {
+      if (p && h.f - p.f <= 20 && (h.i !== p.i || h.x.solo)) { const el = h.x.els.filter(e => p.x.els.includes(e)).length; m += ((h.i === p.i ? .25 : h.f === p.f ? .4 : .1) + .2 * el) * h.x.U.spd; } else m = 1;
+      const cm = Math.min(8, m); if (cm > bestM) { bestM = cm; peakF = h.f; }
+      p = h;
+    }
+    lastF = ch.at(-1).f;
+  }
+  const all = list.flatMap((x, i) => {
+    const dt = isFin(x) && peakF != null ? Math.min(peakF, lastF - (x.U.fr.at(-1) - x.U.fr[0])) - x.U.fr[0] : 0;
+    return x.U.fr.map((f, j) => ({ f: f + dt, i, x, w: x.U.fw[j] }));
+  }).sort((a, b) => a.f - b.f || a.i - b.i);
+  const out = Object.fromEntries(list.map(x => [x.u, CAPS.map(() => 0)]));
   let m = 1, p = null;
   for (const h of all) {
     if (p && h.f - p.f <= 20 && (h.i !== p.i || h.x.solo)) { const el = h.x.els.filter(e => p.x.els.includes(e)).length; m += ((h.i === p.i ? .25 : h.f === p.f ? .4 : .1) + .2 * el) * h.x.U.spd; } else m = 1;

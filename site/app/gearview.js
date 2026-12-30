@@ -74,7 +74,7 @@ export async function pickGear(members, opt) {
   const FIRST = { P: 0, M: 0, T: 1, W: 1, H: 2, S: 3 };
   const imp = {}; for (const m of [...members, ...(opt.friend ? [opt.friend] : [])]) for (const [e, p] of Object.entries(m.p.imp)) imp[e] = Math.max(imp[e] || 0, p);
   const jobs = new Map(members.map(m => [m, m.job || jobOf(m, opt.ctx)]));
-  const files = await Promise.all(members.map(m => load(unitFile(m.id)).catch(() => null))), brings = partyBrings(files.map((u, i) => (u ? { u, id: members[i].id } : null)).filter(Boolean), opt.lead);
+  const files = await Promise.all(members.map(m => load(unitFile(m.id)).catch(() => null))), brings = partyBrings(files.map((u, i) => (u ? { u, id: members[i].id } : null)).filter(Boolean), opt.lead, cats);
   const queue = [...members].sort((a, b) => FIRST[jobs.get(a)] - FIRST[jobs.get(b)] || dmgOf(b, opt.ctx) - dmgOf(a, opt.ctx));
   for (const [i, m] of queue.entries()) {
     opt.onStep?.(i, queue.length, m);
@@ -85,7 +85,8 @@ export async function pickGear(members, opt) {
     const notes = await load(`data/team/${m.id}.json`).catch(() => null), note = notes && notes[Object.keys(notes).find(k => k.split(' ').includes(m.tier))];
     const own = unitLines(u, copy, capL, upMap), U = { u, cap: passiveCap(copy.f), may: r => reqOk(RU, r, u), cats: cats(m.id), job, shields: [...can].some(t => /shield/i.test(t)), B: STATS.map(k => { const s = bare.stats[k]; return s.base + s.pot + s.door + s.ex; }), ex: copy.f === 'NV+', fx: own.filter(l => !l.gate).map(l => readFx(l.t)).filter(Boolean), gate: own.some(l => l.gate) ? { keys: new Set(own.find(l => l.gate).gate), fx: own.filter(l => l.gate).map(l => readFx(l.t)).filter(Boolean) } : null,
       goal: opt.goal?.[m.id], hpMin: opt.hpMin || 0, dw2: opt.lb === false || !/^NV/.test(copy.f) ? !/^LB /.test((job === 'M' ? note?.mdps : note?.pdps) || '') : false, // Team Lab: a Neo Vision unit is geared for its limit burst
-      ...brings.of(m.id), els: job === 'M' ? m.p.elsM : m.p.elsP, imp, boss, res: Object.fromEntries(Object.entries(bare.res).map(([e, x]) => [e.toLowerCase(), x.parts.filter(p => p.kind === 'base').reduce((n, p) => n + p.v, 0)])) };
+      ...brings.of(m.id), els: job === 'M' ? m.p.elsM : m.p.elsP, imp, boss, res: Object.fromEntries(Object.entries(bare.res).map(([e, x]) => [e.toLowerCase(), x.parts.filter(p => p.kind === 'base').reduce((n, p) => n + p.v, 0)])),
+      ail: Object.fromEntries(Object.entries(bare.ail || {}).map(([a, x]) => [a.toLowerCase(), x.parts.filter(p => p.src === 'The unit').reduce((n, p) => n + p.v, 0)])) };
     const wear = P.e.filter(x => can.has(x.type) && canWear(gear.e[x.id], u)), by = k => wear.filter(x => x.at === k);
     const lists = { weapon: by('weapon'), shield: by('shield'), head: by('head'), body: by('body'), acc: by('acc'), mat: P.m.filter(x => canWear(gear.m[x.id], u)), ex: P.x.filter(x => canWear(gear.m[x.id], u)), vc: P.v, es: P.s };
     const r = await bestGear(U, lists, left, f?.slots || 0);
@@ -99,14 +100,16 @@ export async function pickGear(members, opt) {
 }
 // the fight's numbers as the search wants them, from a Team Builder event group
 export function fightOf(g) {
-  const res = {}, n = {}, els = new Set(), races = new Set();
+  const res = {}, n = {}, els = new Set(), races = new Set(), ails = new Set();
   for (const b of g?.bosses || []) {
     for (const [e, v] of Object.entries(b.res || {})) { res[e] = (res[e] || 0) + (v === 'null' ? 100 : v); n[e] = (n[e] || 0) + 1; }
     for (const e of Object.keys(b.abil?.els || {})) els.add(e);
     for (const r of b.races || []) races.add(r);
+    for (const a of b.abil?.ails || []) ails.add(String(a).toLowerCase());
+    if (b.abil?.death) ails.add('death');
   }
   for (const e of Object.keys(res)) res[e] /= Math.max(n[e], (g.bosses || []).length);
-  return { res, els: [...els], races: [...races] };
+  return { res, els: [...els], races: [...races], ails: [...ails] };
 }
 export { evalGear };
 
@@ -174,7 +177,7 @@ export async function gearPanel(list, on) {
   };
   const cards = await Promise.all(list.map(async ({ m, i }) => {
     const b = m.builds[m.b || 0], t = await on.stats(m), main = { P: ['ATK', 'HP'], M: ['MAG', 'HP'], T: ['HP', 'DEF'], W: ['HP', 'SPR'], H: ['SPR', 'HP'], S: ['HP', 'DEF'] }[b.job] || ['HP', 'ATK'];
-    const rows = [...SLOTS.filter(([n]) => b.eq?.[n]).map(([n, l]) => ['e', b.eq[n], l]), ...(b.mat || []).filter(Boolean).map((id, j) => ['m', id, `Materia ${j + 1}`]), ...(b.es ? [['s', b.es.id, 'Esper']] : []), ...(b.vc ? [['v', b.vc, 'Vision card']] : [])];
+    const rows = [...SLOTS.filter(([n]) => b.eq?.[n]).map(([n, l]) => ['e', b.eq[n], l]), ...(b.mat || []).filter(Boolean).map((id, j) => ['m', id, j === 4 ? 'EX Ability' : `Materia ${j + 1}`]), ...(b.es ? [['s', b.es.id, 'Esper']] : []), ...(b.vc ? [['v', b.vc, 'Vision card']] : [])];
     return h('article.gp', h('header.gp-h', img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('div.gp-ht', h('b', nm(m.name)), i === 'f' ? h('span.dim.small', 'Friend') : null, t ? h('span.dim.small', main.map(k => `${k} ${fmt.num(t[k].total)}`).join(' · ')) : null,
         b.n && on.name ? h('span.dim.small', `Wearing: ${on.name(b.n)}`) : null, on.hpMin && t && t.HP.total < on.hpMin ? h('span.small.gp-low', `Under your ${fmt.num(on.hpMin)} HP minimum`) : null),
         on.plain ? null : h('label.gp-job', h('span.sr', `Gear for ${m.name}: which job`), h('select', { onchange(e) { on.job(m, e.target.value); } }, Object.entries(JOBS).map(([k, l]) => h('option', { value: k, selected: k === b.job || null }, l))))),

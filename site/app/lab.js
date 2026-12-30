@@ -71,9 +71,10 @@ export async function turnsView(_, q) {
   // the prepared turns were made for the burst alone: the spare slots go to protection, and repeats go out
   const solidOf = new Map(), stockNow = () => { const p = stock(); if (!p) return null; const k = `${key()}|${lead()}|${st.order.join()}`; if (!solidOf.has(k)) solidOf.set(k, shore(K, st.order, p, gear, foe(), leads(), goal()).plan); return clone(solidOf.get(k)); };
   const blank = () => Object.fromEntries(Array.from({ length: st.turns }, (_, i) => [i + 1, Object.fromEntries(st.order.map(u => [u, 'LB']))]));
-  const usable = p => p && Object.keys(p).length === st.turns && Object.values(p).every(x => st.order.every(u => x[u] === 'LB' || x[u] === 'ATK' || (Array.isArray(x[u]) && x[u].every(m => K.units[u].moves[base(m)]))));
+  const usable = p => p && Object.keys(p).length === st.turns && Object.entries(p).every(([t, x]) => st.order.every(u => x[u] === 'LB' || x[u] === 'ATK' || (Array.isArray(x[u]) && x[u].every(m => K.units[u].moves[base(m)]) && (x[u].length <= 1 || x[u].length === slotsIn(K, u, p, +t)))));
 
-  const partyEl = h('div'), bossEl = h('div'), setEl = h('div.lab-set'), sumEl = h('div'), goEl = h('div.lab-go'), readyEl = h('div'), turnsEl = h('div.lab-turns'), gearEl = h('div.lab-gear'), pullEl = h('div'), live = h('p.lab-live.small', { role: 'status' });
+  const partyEl = h('div'), bossEl = h('div'), setEl = h('div.lab-set'), sumEl = h('div'), goEl = h('div.lab-go'), readyEl = h('div'), turnsEl = h('div'), gearEl = h('div.lab-gear'), pullEl = h('div'), live = h('p.lab-live.small', { role: 'status' });
+  let turnView = store.get('lab.turnView', 'grid') === 'detail' ? 'detail' : 'grid', pullSec = null;
 
   // gear for a party: the Team Builder's if that was asked for, else the prepared sets, else picked now from what the others leave, and kept.
   // -> { got, team, none } or null when stopped
@@ -160,7 +161,10 @@ export async function turnsView(_, q) {
     if (miss.length) partyEl.append(h('p.lab-warn', `${miss.map(u => SHORT[u]).join(', ')} ${miss.length > 1 ? 'get' : 'gets'} no leader boost.`, top?.[1] > st.order.length - miss.length ? ` ${SHORT[top[0]]} as leader covers ${top[1]} of ${st.order.length}.` : top?.[1] ? '' : ' Nobody here has a leader skill that fits. That costs +2000% ATK and MAG.'));
   }
   function drawSet() {
-    put(setEl, chips('Turns', [[3, '3'], [5, '5'], [8, '8']], st.turns, v => { st.turns = v; st.burst = Math.min(st.burst, v); refresh(); }), chips('First full burst', [2, 3, 4].filter(t => t <= st.turns).map(t => [t, `Turn ${t}`]), st.burst, v => { st.burst = v; refresh(); }),
+    put(setEl,
+      chips('Gear', GEARS, st.gear, v => { st.gear = v; refresh(); }),
+      chips('Turns', [[3, '3'], [5, '5'], [8, '8']], st.turns, v => { st.turns = v; st.burst = Math.min(st.burst, v); refresh(); }),
+      chips('First full burst', [2, 3, 4].filter(t => t <= st.turns).map(t => [t, `Turn ${t}`]), st.burst, v => { st.burst = v; refresh(); }),
       notes.map(n => h('p.lab-warn', n)));
   }
   // the fight this is for, and what its data warns about
@@ -197,7 +201,7 @@ export async function turnsView(_, q) {
     put(sumEl, h('div.lab-sum', h('div', h('span.lab-big', qa(B.d)), h('span.dim', ` in the turn ${T0} burst, against ${vs()}`)),
         h('p.lab-next', later.length ? `Next full burst${later.length > 1 ? 's' : ''}: ${later.map(l => `turn ${l.t} (${qa(l.d)})`).join(', ')}. ` : '', `All ${st.turns} turns: ${qa(all)}.`),
         h('div.lab-bars', { role: 'img', 'aria-label': `Damage by turn: ${out.tot.map((d, i) => `turn ${i + 1} ${qa(d)}`).join(', ')}` }, out.tot.map((d, i) => h('a.lab-bar', { href: `#t${i + 1}`, 'data-k': roleOf(i + 1)[0], onclick(e) { e.preventDefault(); document.getElementById(`lab-t${i + 1}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, h('span.lab-bv', d ? fmt.num(Math.round(d / 1e15)) : '–'), h('span.lab-bb', { style: { height: `${Math.max(2, d / top * 84)}px` } }), h('span', `T${i + 1}`), h('span.lab-bk', roleOf(i + 1)[0])))),
-        hit.length ? h('div', h('b', `What is up on turn ${T0}`), h('ul.lab-up', [['Leader boost', `${hit.filter(([, x]) => x.lead).length} of ${hit.length} units`], ['ATK/MAG buff', span(x => x.buff)], ['LB damage buff', span(x => x.lb)], ['Boss resistance', `−${span(x => x.res)}`], ['Element boost', span(x => x.amp)], ['Weapon debuff', span(x => x.imp)], ['Killer', span(x => x.kill, 'x')], ['Chain', span(x => x.chain, 'x')], ['Damage taken', `−${Math.round(shielded(B) * 100)}%`]].map(([a, b]) => h('li', h('span.dim', a), h('b', b))))) : null,
+        hit.length ? h('div', h('b', `What is up on turn ${T0}`), h('ul.lab-up', [['Leader boost', `${hit.filter(([, x]) => x.lead).length} of ${hit.length} units`], ['ATK/MAG buff', span(x => x.buff)], ['LB damage buff', span(x => x.lb)], ['DEF/SPR break', `−${span(x => x.brk || 0)}`], ['Boss resistance', `−${span(x => x.res)}`], ['Element boost', span(x => x.amp)], ['Weapon debuff', span(x => x.imp)], ['Killer', span(x => x.kill, 'x')], ['Chain', span(x => x.chain, 'x')], ['Damage taken', `−${Math.round(shielded(B) * 100)}%`]].map(([a, b]) => h('li', h('span.dim', a), h('b', b))))) : null,
         h('div.lab-by', hit.sort((a, b) => b[1].d - a[1].d).map(([u, x]) => h('span', img(icon(u), '', { w: 32, h: 22 }), h('b', ` ${Math.round(x.d / B.d * 100)}% `), h('span.dim', SHORT[u]))))),
       out.bad.length ? h('div.lab-bad', { role: 'alert' }, h('b', `${out.bad.length} thing${out.bad.length > 1 ? 's' : ''} in this plan won't work`), h('ul', out.bad.slice(0, 8).map(b => h('li', `Turn ${b.t}. ${badText(b)}`)))) : null,
       h('details.lab-weak', { open: weak.length < 5 || null }, h('summary', weak.length ? `Damage left on the table (${weak.length})` : 'No damage left on the table'), weak.length ? h('ul', weak.map(([a, b]) => h('li', h('b', `${a}: `), b))) : null));
@@ -214,20 +218,54 @@ export async function turnsView(_, q) {
       idle > 2 ? h('div.lab-go', h('button.btn.sm', { type: 'button', disabled: !!busy || null, onclick: () => change(() => { plan = shore(K, st.order, plan, gear, foe(), leads(), goal()).plan; }) }, 'Use spare moves for protection'), h('span.small.dim', `${idle} moves repeat something that is already up. The burst stays the same.`)) : null);
   }
   const elName = e => (e.length ? e.map(i => ELS[i]).join(' + ') : 'none');
+  const calcTable = (l, hits, open = false) => hits.length ? h('details.lab-calc', { open: open || null }, h('summary', hits.length > 1 ? `Turn ${l.t}: tap ${hits.length} limit bursts together — what each gets` : `Turn ${l.t}: what the limit burst gets`), h('div.lab-scroll', h('table', h('thead', h('tr', ['Unit', 'Damage', 'Element', 'ATK/MAG buff', 'LB damage', 'LB power', 'DEF/SPR break', 'Imperil', 'Element boost', 'Weapon debuff', 'Killer', 'Chain (cap)', 'Leader'].map(c => h('th', c)))),
+    h('tbody', hits.map(u => { const x = l.hits[u]; return h('tr', [SHORT[u], qa(x.d), elName(x.els), pct(x.buff), pct(x.lb), `${fmt.num(x.mod)}x`, x.brk ? `−${pct(x.brk)}` : 'none', pct(x.res), pct(x.amp), pct(x.imp), `${x.kill.toFixed(1)}x`, `${x.chain.toFixed(1)}x (${x.cap}x)`, x.lead ? pct(x.lead) : 'none'].map((c, i) => h(i ? 'td' : 'th', c))); }))))) : null;
   function drawTurns() {
     if (!out) { put(turnsEl); return; }
     const W = busy && !out.tot.some(Boolean) ? {} : whyNow();
-    put(turnsEl, out.log.map(l => {
+    const viewBar = h('div.lab-go',
+      h('div.lab-c', { role: 'group', 'aria-label': 'Turn view' },
+        [['grid', 'Compact grid'], ['detail', 'Detailed turns']].map(([v, label]) =>
+          h('button.chip', { type: 'button', 'aria-pressed': String(turnView === v), onclick() { turnView = v; store.set('lab.turnView', v); drawTurns(); } }, label))),
+      turnView === 'grid' ? h('span.small.dim', 'Tap any cell to edit that unit\'s turn.') : null);
+    if (turnView === 'grid') {
+      const T0 = st.burst, B = out.log[T0 - 1], bHits = B ? st.order.filter(u => B.hits[u]) : [];
+      const table = h('div.lab-grid-wrap', h('table.lab-grid',
+        h('thead', h('tr', h('th', 'Unit'), out.log.map(l => {
+          const r = roleOf(l.t)[0];
+          return h('th', { id: `lab-t${l.t}`, 'data-burst': r === 'Burst' ? '1' : null },
+            h('span.lab-gt', `T${l.t}`), h('span.pill', { 'data-tone': { Setup: 'cyan', Recover: 'steel', 'Fill LB': 'green', Burst: 'gold' }[r] }, r),
+            l.d ? h('span.lab-gd', qa(l.d)) : null);
+        }))),
+        h('tbody', st.order.map(u => h('tr',
+          h('th', { scope: 'row' }, img(icon(u), '', { w: 32, h: 22, cls: 'uic' }), h('span', SHORT[u])),
+          out.log.map(l => {
+            const t = l.t, A = plan[t][u], mine = out.bad.filter(b => b.t === t && b.u === u), x = l.hits[u];
+            const tip = mine.length ? mine.map(badText).join('. ') : Array.isArray(A) && A.length ? A.map((m, i) => { const q = K.units[u].moves[base(m)], w = W[`${t} ${u} ${i}`]; return `${q.n}${w ? ` — ${reasonOf(w, k => SHORT[k])}` : ''}`; }).join('\n') : '';
+            return h('td', { 'data-bad': mine.length ? '1' : null, 'data-lb': A === 'LB' ? '1' : null, 'data-burst': roleOf(t)[0] === 'Burst' ? '1' : null },
+              h('button.lab-cell', { type: 'button', title: tip || `Change ${SHORT[u]}, turn ${t}`, onclick: () => edit(t, u) },
+                A === 'LB' ? [h('b.lab-clb', 'LB'), x ? h('span.lab-cdmg', qa(x.d)) : null]
+                  : A === 'ATK' ? h('span.dim', 'Attack')
+                  : A.length ? A.map((m, i) => { const to = m.split('>')[1], w = W[`${t} ${u} ${i}`]; return h('span.lab-cm', { 'data-sp': w?.use === 'backup' ? '1' : null }, K.units[u].moves[base(m)].n, to ? ` → ${SHORT[to]}` : ''); })
+                  : h('span.dim', '—')));
+          })))),
+        h('tfoot', h('tr', h('th', { scope: 'row' }, 'Safety'), out.log.map(l =>
+          h('td', h('span.lab-cs', `−${Math.round(shielded(l) * 100)}% dmg`),
+            l.brk[0] || l.brk[1] ? h('span.lab-cs', `brk −${Math.max(l.brk[0], l.brk[1])}%`) : null))))));
+      put(turnsEl, viewBar, table, B ? calcTable(B, bHits) : null);
+      return;
+    }
+    const cards = h('div.lab-turns', out.log.map(l => {
       const t = l.t, bad = out.bad.filter(b => b.t === t), hits = st.order.filter(u => l.hits[u]);
       return h('section.lab-t', { id: `lab-t${t}` }, h('header', h('h3', `Turn ${t}`), roleOf(t).map(r => h('span.pill', { 'data-tone': { Setup: 'cyan', Recover: 'steel', 'Fill LB': 'green', Burst: 'gold' }[r] }, r)), h('span.lab-td', l.d ? qa(l.d) : 'no burst')),
         st.order.map(u => { const A = plan[t][u], mine = bad.filter(b => b.u === u), x = l.hits[u];
           return h('div.lab-r', { 'data-bad': mine.length ? '1' : null, 'data-lb': A === 'LB' ? '1' : null }, h('div.lab-who', img(icon(u), '', { w: 42, h: 28, cls: 'uic' }), h('span', h('b', SHORT[u]), h('span.lab-g', { title: 'LB gauge and MP when the turn starts' }, `LB ${Math.floor(l.lb0[u] / 60)}% · ${fmt.num(l.mp0[u])} MP`))),
             h('ol.lab-m', A === 'LB' ? h('li.lab-lb', 'Limit burst', x ? h('span.dim', ` ${qa(x.d)}`) : null) : A === 'ATK' ? h('li', 'Attack') : A.length ? A.map((m, i) => { const w = W[`${t} ${u} ${i}`]; const q = K.units[u].moves[base(m)], to = m.split('>')[1]; return h('li', { title: q.d }, q.n, to ? h('span.dim', ` on ${SHORT[to]}`) : null, w ? h('span.lab-rs', { 'data-use': w.use }, w.use === 'unseen' ? `Not measured: ${q.d.length > 110 ? `${q.d.slice(0, 108)}…` : q.d}` : reasonOf(w, u => SHORT[u])) : null); }) : h('li.dim', 'Nothing needed: attack, or use any move you like')),
             h('button.btn.xs.ghost', { type: 'button', 'aria-label': `Change ${SHORT[u]}, turn ${t}`, onclick: () => edit(t, u) }, 'Change'), mine.length ? h('p.lab-why', mine.map(badText).join('. ')) : null); }),
-        hits.length ? h('details.lab-calc', h('summary', hits.length > 1 ? `Tap ${hits.length} limit bursts together: what each gets` : 'What the limit burst gets'), h('div.lab-scroll', h('table', h('thead', h('tr', ['Unit', 'Damage', 'Element', 'ATK/MAG buff', 'LB damage', 'LB power', 'Imperil', 'Element boost', 'Weapon debuff', 'Killer', 'Chain (cap)', 'Leader'].map(c => h('th', c)))),
-          h('tbody', hits.map(u => { const x = l.hits[u]; return h('tr', [SHORT[u], qa(x.d), elName(x.els), pct(x.buff), pct(x.lb), `${fmt.num(x.mod)}x`, pct(x.res), pct(x.amp), pct(x.imp), `${x.kill.toFixed(1)}x`, `${x.chain.toFixed(1)}x (${x.cap}x)`, x.lead ? pct(x.lead) : 'none'].map((c, i) => h(i ? 'td' : 'th', c))); }))))) : null,
+        calcTable(l, hits),
         h('p.lab-end', `The party takes ${Math.round(shielded(l) * 100)}% less damage: general ${l.mit.g}%, physical ${l.mit.p}%, magic ${l.mit.m}%${l.rev ? ' · auto-revive on everyone' : ''}${l.brk[0] || l.brk[1] ? ` · boss DEF −${l.brk[0]}%, SPR −${l.brk[1]}%` : ''}${[['p', 'physical'], ['m', 'magic']].filter(([k]) => l.cov[k]).map(([k, n]) => ` · ${SHORT[l.cov[k].u]} covers ${n} hits, taking ${Math.round(l.cov[k].r * 100)}% less`).join('')}`));
     }));
+    put(turnsEl, viewBar, cards);
   }
   /* ---------- the gear: to the Team Builder, as text, and where to get it ---------- */
   const BUILD = 'Turn planner', KEEP = 'lab.teamBefore', SLOT = { 1: 'Right hand', 2: 'Left hand', 3: 'Head', 4: 'Body', 5: 'Accessory', 6: 'Accessory' };
@@ -260,7 +298,9 @@ export async function turnsView(_, q) {
   }
   /* ---------- what to pull: units whose trust rewards add the most, on top of gear that takes no pulls ---------- */
   async function drawPulls() {
-    const R = PU?.race[raceKey()]; if (!R) { put(pullEl); return; }
+    const R = known() ? PU?.race[raceKey()] : null;
+    if (pullSec) pullSec.hidden = !R;
+    if (!R) { put(pullEl); return; }
     const name = await rowsOf(), six = [...TEAMS.six], total = m => { const o = simulate(K, six, P.plans.six[m][raceKey()], P.gear[m][raceKey()], st.race, leadOf(KL, 'Rhus', six, catOf)); return o.tot[2]; };
     const [a, b, c] = ['free', 'sig', 'best'].map(total), up = x => `${x >= a ? '+' : '−'}${Math.abs((x / a - 1) * 100).toFixed(0)}%`, item = k => h('a', { href: `#/item/${k}` }, name(k[0], k.slice(1)));
     const row = x => { const u = PU.units[x.id], ic = ui.rows[x.id]?.[ui.fields.indexOf('icon')];
@@ -336,8 +376,10 @@ export async function turnsView(_, q) {
   waiting = true; live.textContent = 'Getting the gear ready…'; draw();
   refresh().then(() => { if (skipped.length) { const names = skipped.map(id => ui.rows[id]?.[0] || id); notes.push(`Not in the planner: ${names.join(', ')}. It knows Neo Vision+ units only.`); drawSet(); } }).catch(e => { console.error(e); waiting = false; notes.push('The plan could not be made. Reload the page to try again.'); draw(); });
   const sec = (id, title, tone, ...kids) => h('section.lab-sec', { id }, h('h2.sh', { style: { '--tone': `var(--t-${tone})` } }, title), ...kids);
+  pullSec = PU ? sec('l-pull', 'What to pull', 'gold', pullEl) : null;
+  if (pullSec && !known()) pullSec.hidden = true;
   return h('div.page.labpage', h('h1.page-title', 'Turn planner'), h('p.dim', 'Set up, burst together, recover, burst again. Every unit is taken as NV+, level 130, EX+3, with its LB full on turn 1.'),
-    jumpBar([['l-party', 'Party'], ['l-damage', 'Damage'], ['l-ready', 'Strengths'], ['l-turns', 'Turn by turn'], PU ? ['l-pull', 'What to pull'] : null, ['l-gear', 'Gear'], ['l-how', 'How it counts']].filter(Boolean)),
-    sec('l-party', 'Party', 'gold', bossEl, partyEl, setEl), sec('l-damage', 'Damage', 'nv', goEl, sumEl), sec('l-ready', 'Strengths and weaknesses', 'green', readyEl), sec('l-turns', 'Turn by turn', 'cyan', turnsEl), PU ? sec('l-pull', 'What to pull', 'gold', pullEl) : null, sec('l-gear', 'Gear used here', 'steel', gearEl, h('p.fine', 'To change a piece, change it in the Team Builder and press "Plan the turns". A unit can wear two of the same item if you have two. Some passives only count once: those are left out for the second copy.')),
+    jumpBar([['l-party', 'Party'], ['l-damage', 'Damage'], ['l-ready', 'Strengths'], ['l-turns', 'Turn by turn'], pullSec && !pullSec.hidden ? ['l-pull', 'What to pull'] : null, ['l-gear', 'Gear'], ['l-how', 'How it counts']].filter(Boolean)),
+    sec('l-party', 'Party', 'gold', bossEl, partyEl, setEl), sec('l-damage', 'Damage', 'nv', goEl, sumEl), sec('l-ready', 'Strengths and weaknesses', 'green', readyEl), sec('l-turns', 'Turn by turn', 'cyan', turnsEl), pullSec, sec('l-gear', 'Gear used here', 'steel', gearEl, h('p.fine', 'To change a piece, change it in the Team Builder and press "Plan the turns". A unit can wear two of the same item if you have two. Some passives only count once: those are left out for the second copy.')),
     sec('l-how', 'How it counts', 'steel', h('ul.thow', ['Damage is worked out from the game\'s own skill data, not measured in a battle. Use it to compare plans.', 'A plan is judged by its first full burst: every attacker\'s limit burst in one turn. Then by how soon and how hard the next ones land, and by the party being protected each turn. Damage in between hardly counts.', 'Limit bursts of one turn are tapped together. The chain is built from the game\'s hit frames: +10% a hit, +40% on the same frame, +20% for a shared element, up to each unit\'s cap.', 'What a limit burst does to the boss helps its own damage that turn, and everyone\'s from the next turn.', 'Only limit bursts are counted. Damage from the moves themselves is left out.', 'Buffs of the same kind don\'t stack: the strongest one counts.', 'Rain & Lasswell\'s LB is refilled for the first five turns in the game files. The companion\'s unit page says three. If turn 4 comes up empty, use Fill LB.', 'With an event chosen, the boss\'s element resistances, race and break immunities count. Without one it has none. Its DEF and SPR are never counted, because the data doesn\'t have them: the numbers compare teams and plans, they can\'t say on which turn a boss falls.'].map(x => h('li', x)))));
 }

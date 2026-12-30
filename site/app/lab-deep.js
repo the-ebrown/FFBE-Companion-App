@@ -19,9 +19,9 @@ export function crew(most = 6) {
 export const planKey = ({ order, race, ev = null, d = 0, gear, turns, burst, jobs = {} }) => `${[...order].sort().join('+')}|${ev ? `${ev}.${d ?? 0}.` : ''}${race}|${gear}|${turns}|b${burst}|${order.filter(u => jobs[u]).sort().map(u => (jobs[u] === 'S' ? u : `${u}:${jobs[u]}`)).join('+')}`;
 export const scoped = k => `${isOffline() ? 'offline.' : ''}${k}`;
 
-/** may(uid): from the reader's units; guest: one member (the friend) may come from anywhere; size: 5 or 6; keep, mine: uids; set: 'sig' | 'free' | 'best'; hpMin: the least HP each should have; boss: from lab-boss.js, or null with race 0-12
+/** may(uid): from the reader's units; guest: one member (the friend) may come from anywhere; friend: the uid of a friend who stays; fast: a shorter search; size: 5 or 6; keep, mine: uids; set: 'sig' | 'free' | 'best'; hpMin: the least HP each should have; boss: from lab-boss.js, or null with race 0-12
  *  -> { list: [{ order, uids, builds, jobs, lead (its place), tot, done, weak, part, mine, save() }], tried } or null when stopped */
-export async function deepTeams({ may, guest, size, keep = [], mine = [], need, set, boss = null, race = 0, raceAsked = null, burst = 3, turns = 8, hpMin = 0, step, hold }) {
+export async function deepTeams({ may, guest, friend = null, fast = false, size, keep = [], mine = [], need, set, boss = null, race = 0, raceAsked = null, burst = 3, turns = 8, hpMin = 0, step, hold }) {
   let gone = false; hold(() => { gone = true; });
   step(0, 'Getting every unit\'s moves');
   const [K0, P, IX, fit, cats] = await Promise.all([load('data/lab/kits.json'), load('data/lab/presets.json'), unitIndex(), load('data/lab/units-gear.json').catch(() => ({})), unitCats()]), K = { ...K0, units: { ...K0.units } };
@@ -34,10 +34,10 @@ export async function deepTeams({ may, guest, size, keep = [], mine = [], need, 
   const gearFor = async (order, jobs, lead) => {
     const x = await pickFor(K, order, order, { set, race: rk, ev: boss?.fight, leads: leadOf(KL, lead, order, catOf), jobs, hpMin, stopped: () => gone }); return x && order.every(u => x[u]) ? x : null;
   };
-  const r = await bestTeams({ K, units, quick: u => P.gear.sig.any[u] || fit[u], size, need, mine: mineAll.length ? mineAll : null, keep: stay, leads: best, gearFor, pool: crew(), race: sim, turns, burst, step, hold: f => hold(() => { gone = true; f(); }),
-    ok: o => !guest || o.filter(out).length <= 1,
+  const r = await bestTeams({ K, units, quick: u => P.gear.sig.any[u] || fit[u], size, need, mine: mineAll.length ? mineAll : null, keep: stay, leads: best, gearFor, pool: crew(), fast, race: sim, turns, burst, step, hold: f => hold(() => { gone = true; f(); }),
+    ok: o => !guest || o.filter(out).length <= (friend ? 0 : 1),
     // the last place is the friend's: the one who isn't yours, else the last who is neither the leader nor asked to stay
-    arrange: (o, lead) => { if (size < 6) return o; const f = o.find(out) || [...o].reverse().find(u => u !== lead && !stay.includes(u)) || o.at(-1); return [...o.filter(u => u !== f), f]; } });
+    arrange: (o, lead) => { if (size < 6) return o; const f = o.find(u => friend && u === byUid[friend]) || o.find(out) || [...o].reverse().find(u => u !== lead && !stay.includes(u)) || o.at(-1); return [...o.filter(u => u !== f), f]; } });
   if (!r || gone) return null;
   const goal = x => ({ burst, jobs: x.jobs });
   return { tried: r.tried, list: r.list.map(x => { const R = report(K, x.order, x.plan, x.gear, sim, x.by, goal(x), boss), at = { race: rk, ev: boss?.key || null, d: boss?.d ?? 0, gear: 'team', turns, burst, jobs: x.jobs };

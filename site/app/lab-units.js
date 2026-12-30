@@ -27,7 +27,7 @@ export function goalOf(K, order, u, lead) {
     const U = K.units[w]; see(U.pre); see(U.lb); for (const m of Object.values(U.moves)) { see(m.fx); for (const a of Object.values(m.after || {})) see(a); }
   }
   // killers rarely are all up at once: count half when the race isn't known
-  return { at: [3.9, 4.8, 5.7, 6.5, 7.3], stat: 1007 * (lead + g.atk) / 100, lb: g.lb, kill: g.kill, imp: g.imp };
+  return { at: [3.9, 4.8, 5.7, 6.5, 7.3], stat: 1007 * (lead + g.atk) / 100, statPct: lead + g.atk, lb: g.lb, kill: g.kill, imp: g.imp };
 }
 // gear for members one at a time, so each has its own goal: attackers first, the hardest hitter in front. taken: what others wear.
 // Both the Deep search and "Equip this party" choose gear here, so the same party gets the same gear. -> Map member -> what pickGear gave

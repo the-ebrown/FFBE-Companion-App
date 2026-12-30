@@ -5,7 +5,7 @@
 // and its stats from every source (stats.js), each source apart. copyEditor() is the same editor the Team Builder
 // opens for a party member, on that member's own build.
 // Game rules (level caps, equipment slots) come from game.json -> box.
-import { G, load, rows, h, img, fmt, toast, ask, cmp, STATS, onInput, put, unitFile, swapStage, lightUp } from './core.js';
+import { G, load, rows, h, img, fmt, toast, ask, cmp, STATS, onInput, put, unitFile, swapStage, lightUp, once } from './core.js';
 import { lookPicker } from './look.js';
 import { section, why, pill } from './views.js';
 import { formsFor, formLabel, isNV } from './box.js';
@@ -177,9 +177,8 @@ export async function copyEditor(u, target, { owned = null, compact = false, out
     /* equipment, materia, esper, vision card */
     const eqK = side === 's' ? 'seq' : 'eq', matK = side === 's' ? 'smat' : 'mat', enK = side === 's' ? 'sen' : 'en';
     const ENH = await weaponEnh();
-    const gear = await load('data/gear.json');
+    const [gear, items, exIds] = await Promise.all([load('data/gear.json'), load('data/items.json'), exAbilities()]);
     await gearRules();
-    const items = await load('data/items.json');
     const row = k => { const r = items?.rows?.[k]; return r ? { key: k, name: r[0], kind: r[1], cat: r[2], type: r[3], icon: r[4], server: r[5], rarity: r[6] } : null; };
     // a slot's weapon is gone or another one: its enhancements go with it
     const dropEnh = (x, n) => { if (x[enK]) { delete x[enK][n]; if (!Object.keys(x[enK]).length) delete x[enK]; } };
@@ -209,9 +208,10 @@ export async function copyEditor(u, target, { owned = null, compact = false, out
     }));
     const nMat = Math.max(f?.slots || 0, (b[matK] || []).length);
     const matList = nMat ? h('ul.mu-gear.bxu-gear', Array.from({ length: nMat }, (_, i) => {
-      const id = b[matK]?.[i], it = id ? row('m' + id) || { name: `Materia ${id}` } : null;
-      return slotBtn(`Materia ${i + 1}`, it,
-        () => pickItem({ kind: 'materia', title: `Materia ${i + 1} for ${u.name}`, u, current: id, owned, gear, items, outBy }).then(k => { if (k === undefined) return; setB(x => { const m = [...(x[matK] || [])]; while (m.length < i) m.push(''); m[i] = k || ''; while (m.length && !m.at(-1)) m.pop(); if (m.length) x[matK] = m; else delete x[matK]; }); }),
+      const id = b[matK]?.[i], it = id ? row('m' + id) || { name: `Materia ${id}` } : null, isEx = c.f === 'NV+' && i === 4;
+      const label = isEx ? 'EX Ability' : `Materia ${i + 1}`;
+      return slotBtn(label, it,
+        () => pickItem({ kind: 'materia', title: `${label} for ${u.name}`, u, current: id, owned, gear, items, outBy, ex: isEx ? 'only' : 'no', exIds }).then(k => { if (k === undefined) return; setB(x => { const m = [...(x[matK] || [])]; while (m.length < i) m.push(''); m[i] = k || ''; while (m.length && !m.at(-1)) m.pop(); if (m.length) x[matK] = m; else delete x[matK]; }); }),
         () => setB(x => { const m = [...(x[matK] || [])]; m[i] = ''; while (m.length && !m.at(-1)) m.pop(); if (m.length) x[matK] = m; else delete x[matK]; }),
         id && gear?.m?.[id]?.[2] ? gear.m[id][2] : null);
     })) : h('p.dim.small', 'This form has no materia slots.');
@@ -388,16 +388,17 @@ export const canWear = (g, u) => reqOk(RULES, g?.[7] ?? g?.[1] ?? '', u) !== fal
 const madeFor = (g, u) => { const req = g?.[7] ?? g?.[1] ?? ''; return req.startsWith('u:') && canWear(g, u); };
 const unsure = (g, u) => reqOk(RULES, g?.[7] ?? g?.[1] ?? '', u) === null;
 const capLine = outBy => (outBy ? h('p.dlg-x.dim.small', `Only what was out by ${fmt.date(outBy.date)} (${outBy.server === 'JP' ? 'Japan' : 'Global'}).`) : null);
-function pickItem({ kind, title, hint, types, u, current, owned, gear, items, outBy }) {
+const exAbilities = once(() => load('data/gear-fx.json').then(d => new Set(d?.X || [])).catch(() => new Set()));
+function pickItem({ kind, title, hint, types, u, current, owned, gear, items, outBy, ex = null, exIds = null }) {
   return new Promise(done => {
     const G2 = kind === 'equip' ? gear?.e || {} : gear?.m || {};
     const have = kind === 'equip' ? owned?.e : owned?.m;
     const all = Object.entries(items?.rows || {}).filter(([, r]) => r[1] === kind && (!types || types.includes(r[3])))
       .map(([k, r]) => ({ id: k.slice(1), key: k, name: r[0], type: r[3], icon: r[4], server: r[5], rarity: r[6], g: G2[k.slice(1)] }))
-      .filter(x => canWear(x.g, u) && (!outBy || outBy.item(kind === 'equip' ? 'e' : 'm', x.id)));
+      .filter(x => canWear(x.g, u) && (!outBy || outBy.item(kind === 'equip' ? 'e' : 'm', x.id)) && (!ex || !exIds || (ex === 'only' ? exIds.has(x.id) : !exIds.has(x.id))));
     let only = false, sort = kind === 'equip' ? 'best' : 'rarity';
     const listEl = h('ul.bxu-plist', { role: 'listbox', 'aria-label': title });
-    const q = h('input.search-in.local', { type: 'search', placeholder: `Search ${fmt.num(all.length)} ${kind === 'materia' ? 'materia' : 'items'}`, 'aria-label': 'Search', autocomplete: 'off' });
+    const q = h('input.search-in.local', { type: 'search', placeholder: `Search ${fmt.num(all.length)} ${ex === 'only' ? 'EX abilities' : kind === 'materia' ? 'materia' : 'items'}`, 'aria-label': 'Search', autocomplete: 'off' });
     const sortSel = kind === 'equip' ? h('select.sel', { 'aria-label': 'Sort', onchange(e) { sort = e.target.value; draw(); } },
       [['best', 'Made for this unit, then rarity'], ['ATK', 'ATK'], ['MAG', 'MAG'], ['DEF', 'DEF'], ['SPR', 'SPR'], ['HP', 'HP'], ['MP', 'MP'], ['name', 'Name A–Z']].map(([v, t]) => h('option', { value: v }, t))) : null;
     const onlyBtn = have ? h('button.chip', { type: 'button', 'aria-pressed': 'false', onclick() { only = !only; this.setAttribute('aria-pressed', String(only)); draw(); } }, 'Only what I own') : null;

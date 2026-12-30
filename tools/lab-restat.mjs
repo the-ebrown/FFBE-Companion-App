@@ -10,7 +10,7 @@ for (const bySet of Object.values(P.gear)) for (const byRace of Object.values(by
   if (!g?.b) continue;
   const U = K.units[u.split('#')[0]], now = await gearOf({ id: String(U.uid), builds: [g.b], b: 0 }, !!U.mag);
   up.push(now.e[0] / g.e[0]); if (now.mpmax < g.mpmax) less++;
-  for (const k of ['e', 'mpmax', 'st']) if (g[k] != null) g[k] = now[k];
+  for (const k of ['e', 'mpmax', 'st', 'base']) if (now[k] != null) g[k] = now[k];
   n++;
 }
 fs.writeFileSync(F, JSON.stringify(P));

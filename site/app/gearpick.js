@@ -11,7 +11,8 @@
 // Every job also counts a little HP, DEF and SPR, so equal damage goes to the sturdier build.
 import { readFx, condTest, whoFits, STAT6 } from './fx.js';
 
-const CAP_ONE = 400, CAP_TWO = 400, CAP_KILL = 300, CAP_LB = 300; // as stats.js; the passives' cap is the unit's (U.cap)
+const CAP_ONE = 400, CAP_TWO = 400, CAP_KILL = 300, CAP_KILL_OVER = 50, CAP_LB = 300, CAP_ESPER = 300, CAP_MP_COST = 80; // as stats.js; the passives' cap is the unit's (U.cap)
+const KEY_AILS = ['confuse', 'petrify', 'paralyze', 'sleep'], CAST_AILS = [...KEY_AILS, 'silence'];
 const HP = 0, MP = 1, ATK = 2, DEF = 3, MAG = 4, SPR = 5;
 export const JOBS = { P: 'Physical damage', M: 'Magic damage', T: 'Physical tank', W: 'Magic tank', H: 'Healing', S: 'Support' };
 const SLOT = { w1: 0, w2: 1, head: 2, body: 3, a1: 4, a2: 5, vc: 6, es: 7, mat: 8 };
@@ -46,22 +47,25 @@ export function evalGear(U, sel, out) {
   if (w2) { if (w2.at === 'shield') { if (w1?.th) return -1e9; } else weapons.push(WEAR(w2)); items.push(w2); }
   for (let i = 2; i < 6; i++) if (sel[i]) items.push(sel[i]);
   const facts = { weapons, shield: w2?.at === 'shield', items };
-  const pct = [0, 0, 0, 0, 0, 0], one = [0, 0, 0, 0, 0, 0], two = [0, 0, 0, 0, 0, 0], flat = [0, 0, 0, 0, 0, 0], E = [0, 0, 0, 0, 0, 0], races = U.boss.races, kp = {}, km = {}, res = {};
+  const pct = [0, 0, 0, 0, 0, 0], one = [0, 0, 0, 0, 0, 0], two = [0, 0, 0, 0, 0, 0], flat = [0, 0, 0, 0, 0, 0], E = [0, 0, 0, 0, 0, 0], races = U.boss.races, kp = {}, km = {}, kpo = {}, kmo = {}, res = {}, ail = {};
   let chain = 0, chainX = 0;
-  let lb = 0, evade = 0, taunt = 0, dw = null, more = 0;
+  let lb = 0, evade = 0, taunt = 0, dw = null, more = 0, mpCost = 0, mpTurn = 0;
   const add = f => {
     if (!f || (f.req && !mayU(U, f.req)) || (f.cond && condTest(f.cond)(facts) !== true)) return;
     if (f.pct) for (let i = 0; i < 6; i++) pct[i] += f.pct[i];
     if (f.boost) { const b = f.two ? two : one; for (let i = 0; i < 6; i++) b[i] += f.boost[i]; }
     if (f.flat) for (let i = 0; i < 6; i++) flat[i] += f.flat[i];
-    if (f.kp) for (const r of races) if (f.kp[r]) kp[r] = (kp[r] || 0) + f.kp[r];
-    if (f.km) for (const r of races) if (f.km[r]) km[r] = (km[r] || 0) + f.km[r];
+    if (f.kp) { const t = f.over ? kpo : kp; for (const r of races) if (f.kp[r]) t[r] = (t[r] || 0) + f.kp[r]; }
+    if (f.km) { const t = f.over ? kmo : km; for (const r of races) if (f.km[r]) t[r] = (t[r] || 0) + f.km[r]; }
     if (f.res) for (const e in f.res) res[e] = (res[e] || 0) + f.res[e];
+    if (f.ail) for (const a in f.ail) ail[a] = (ail[a] || 0) + f.ail[a];
     if (f.lb) lb += f.lb;
     if (f.chain) chain += f.chain;
     if (f.chainX) chainX += f.chainX;
     if (f.evade) evade += f.evade;
     if (f.taunt) taunt += f.taunt;
+    if (f.mpCost) mpCost += f.mpCost;
+    if (f.mpTurn) mpTurn += f.mpTurn;
     if (f.dw) dw = dw ? [...dw, ...f.dw] : f.dw;
     if (f.esper && sel[7] && (!f.esper[0] || f.esper[0].toLowerCase() === sel[7].name.toLowerCase())) more += f.esper[1];
   };
@@ -76,41 +80,47 @@ export function evalGear(U, sel, out) {
   if (s) for (const f of s.fx) add(f);
   if (weapons.length === 2 && (w1.th || w2.th || !dw || !(dw.includes('any') || (dw.includes(w1.type.toLowerCase()) && dw.includes(w2.type.toLowerCase()))))) return -1e9;
   const T = [0, 0, 0, 0, 0, 0];
-  for (let i = 0; i < 6; i++) T[i] = Math.max(1, (U.B[i] + (v ? v.st[i] : 0)) * (1 + Math.min(U.cap || 400, pct[i]) / 100) + E[i] * (1 + (Math.min(CAP_ONE, one[i]) + Math.min(CAP_TWO, two[i])) / 100) + flat[i] + (s ? Math.floor(s.st[i] * (100 + more) / 10000) : 0));
-  const cap = 4 + Math.min(200, chain) / 100 + chainX / 100, pb = U.pb || {}, wimp = weapons.length && U.wimp ? 1 + Math.min(...weapons.map(w => U.wimp[w.type.toLowerCase()] || 0)) / 100 : 1;
+  for (let i = 0; i < 6; i++) T[i] = Math.max(1, (U.B[i] + (v ? v.st[i] : 0)) * (1 + Math.min(U.cap || 400, pct[i]) / 100) + E[i] * (1 + (Math.min(CAP_ONE, one[i]) + Math.min(CAP_TWO, two[i])) / 100) + flat[i] + (s ? Math.floor(s.st[i] * (100 + Math.min(CAP_ESPER, more)) / 10000) : 0));
+  const cap = 4 + Math.min(200, chain) / 100 + chainX / 100, pb = U.pb || {}, wimp = weapons.length && U.wimp ? 1 + weapons.reduce((n, w) => n + (U.wimp[w.type.toLowerCase()] || 0), 0) / weapons.length / 100 : 1;
   const lbx = (U.dw2 ? 0.15 : 1) * (Math.min(CAP_LB, lb) + (pb.lb || 0)) / 100, vr = weapons.length === 2 ? (w1.vr + w2.vr) / 2 : w1 ? w1.vr : 1;
-  if (out) { out.chain = cap; out.wimp = wimp; out.vr = vr; out.T = T; out.pct = pct; out.kp = kp; out.km = km; out.lb = lb; out.evade = evade; }
-  const ln = Math.log, kill = k => (races.length ? 1 + races.reduce((n, r) => n + Math.min(CAP_KILL, k[r] || 0), 0) / races.length / 100 : 1);
+  if (out) { out.chain = cap; out.wimp = wimp; out.vr = vr; out.T = T; out.pct = pct; out.kp = kp; out.km = km; out.lb = lb; out.evade = evade; out.taunt = taunt; out.ail = ail; out.mpCost = mpCost; out.mpTurn = mpTurn; }
+  const ln = Math.log, kill = (k, ko) => (races.length ? 1 + races.reduce((n, r) => n + Math.min(CAP_KILL, k[r] || 0) + Math.min(CAP_KILL_OVER, ko[r] || 0), 0) / races.length / 100 : 1);
+  const elMod = els => { if (!els.size) return 1; let n = 0; for (const e of els) n += Math.min(100, U.boss.res[e] || 0) - (U.imp[e] || 0); return Math.max(0.05, 1 - n / els.size / 100); };
+  const ailScore = (baseAils, w) => { const list = U.boss.ails?.length ? U.boss.ails : baseAils; if (!list.length) return 0; const wt = U.boss.ails?.length ? Math.max(w, 0.75) : w; let s = 0, full = 0; for (const a of list) { const v = Math.min(100, (U.ail?.[a] || 0) + (ail[a] || 0)); s += v / 100; if (v >= 100) full++; } return wt * (s / list.length + 0.2 * (full / list.length)); };
+  const mpEff = -ln(1 - Math.min(CAP_MP_COST, mpCost) / 100) * 0.25 + ln(1 + mpTurn / 10) * 0.15;
   // Team Lab: the least HP asked for. Every step below it costs far more than damage can win back, so a set only stays under it when nothing reaches it
   const low = U.hpMin && T[HP] < U.hpMin ? 8 * ln(U.hpMin / T[HP]) : 0;
   const sturdy = 0.1 * ln(T[HP]) + 0.05 * ln(T[DEF]) + 0.05 * ln(T[SPR]);
   // Team Lab, prepared sets: the turn simulator's own formula, with the buffs up when the unit fires (tools/lab-sets.mjs)
   if (U.goal) {
-    const g = U.goal, i = U.job === 'M' ? MAG : ATK, k = U.job === 'M' ? km : kp, imp = weapons.length ? Math.min(...weapons.map(w => g.imp[w.type.toLowerCase()] || 0)) : 0;
+    const g = U.goal, i = U.job === 'M' ? MAG : ATK, k = U.job === 'M' ? km : kp, ko = U.job === 'M' ? kmo : kpo, imp = weapons.length ? weapons.reduce((n, w) => n + (g.imp[w.type.toLowerCase()] || 0), 0) / weapons.length : 0;
     const cc = Math.min(8, Math.max(4, cap)) - 4, ci = Math.min(3, Math.floor(cc)), ch = g.at[ci] + (g.at[ci + 1] - g.at[ci]) * (cc - ci); // the chain this cap really reaches
-    const d = (T[i] + g.stat) ** 2 * vr * ch * (1 + (Math.min(CAP_LB, lb) + g.lb) / 100) * (1 + imp / 100) * races.reduce((n, r) => n + 1 + (Math.min(CAP_KILL, k[r] || 0) + (g.kill[r] || 0)) / 100, 0) / Math.max(1, races.length);
+    const statAdd = g.statPct != null ? U.B[i] * g.statPct / 100 : g.stat;
+    const d = (T[i] + statAdd) ** 2 * vr * ch * (1 + (Math.min(CAP_LB, lb) + g.lb) / 100) * (1 + imp / 100) * races.reduce((n, r) => n + 1 + (Math.min(CAP_KILL, k[r] || 0) + Math.min(CAP_KILL_OVER, ko[r] || 0) + (g.kill[r] || 0)) / 100, 0) / Math.max(1, races.length);
     if (out) out.dmg = d;
     return ln(d) + 0.1 * sturdy + 0.01 * ln(T[MP]) - low;
   }
   switch (U.job) {
     case 'P': {
       const els = new Set(U.els); for (const x of [w1, w2]) if (x) for (const e of x.el) els.add(e);
-      let f = 1; if (els.size) { let n = 0; for (const e of els) n += Math.min(100, U.boss.res[e] || 0) - (U.imp[e] || 0); f = Math.max(0.05, 1 - n / els.size / 100); }
+      const f = elMod(els);
       const A = T[ATK] + U.B[ATK] * (pb.atk || 0) / 100;
       let a = A * A;
       if (weapons.length === 2 && U.dw2) { const b = 1 + (Math.min(CAP_ONE, one[ATK]) + Math.min(CAP_TWO, two[ATK])) / 100; a = (A - w2.st[ATK] * b) ** 2 + (A - w1.st[ATK] * b) ** 2; }
-      const d = a * kill(kp) * f * vr * cap * wimp * (1 + lbx);
+      const d = a * kill(kp, kpo) * f * vr * cap * wimp * (1 + lbx);
       if (out) out.dmg = d;
       return ln(d) + sturdy - low;
     }
-    case 'M': { const d = (T[MAG] + U.B[MAG] * (pb.mag || 0) / 100) ** 2 * kill(km) * cap * wimp * (1 + lbx); if (out) out.dmg = d; return ln(d) + sturdy + 0.03 * ln(T[MP]) - low; }
-    case 'H': return 1.2 * ln(T[SPR] * 0.5 + T[MAG] * 0.1) + 0.45 * ln(T[HP]) + 0.2 * ln(T[DEF]) + 0.15 * ln(T[MP]) - low;
+    case 'M': { const f = elMod(new Set(U.els)), d = (T[MAG] + U.B[MAG] * (pb.mag || 0) / 100) ** 2 * kill(km, kmo) * f * cap * wimp * (1 + lbx); if (out) out.dmg = d; return ln(d) + sturdy + 0.03 * ln(T[MP]) - low; }
+    case 'H': return 1.2 * ln(T[SPR] * 0.5 + T[MAG] * 0.1) + 0.45 * ln(T[HP]) + 0.2 * ln(T[DEF]) + 0.15 * ln(T[MP]) + mpEff + ailScore(CAST_AILS, 0.4) - low;
     case 'T': case 'W': {
       const main = U.job === 'T' ? DEF : SPR, off = U.job === 'T' ? SPR : DEF;
       let r = 0; for (const e of U.boss.els) r += 1 - Math.min(90, (U.res[e] || 0) + (res[e] || 0)) / 100;
-      return ln(T[HP]) + ln(T[main]) + 0.3 * ln(T[off]) - (U.boss.els.length ? 0.6 * ln(Math.max(0.1, r / U.boss.els.length)) : 0) + (U.job === 'T' ? 0.25 * Math.min(100, evade) / 100 : 0) + 0.05 * Math.min(100, Math.max(-100, taunt)) / 100 - low;
+      const ev = U.job === 'T' ? 0.4 * Math.min(100, evade) / 100 + (evade >= 100 ? 0.5 : 0) : 0.1 * Math.min(100, evade) / 100;
+      const dr = (U.job === 'T' ? 0.2 : 0.15) * Math.min(100, Math.max(0, taunt)) / 100 + (taunt >= 100 ? (U.job === 'T' ? 0.3 : 0.2) : 0);
+      return ln(T[HP]) + ln(T[main]) + 0.3 * ln(T[off]) - (U.boss.els.length ? 0.6 * ln(Math.max(0.1, r / U.boss.els.length)) : 0) + ev + dr + ailScore(KEY_AILS, 0.35) + 0.3 * mpEff - low;
     }
-    default: return ln(T[HP]) + 0.5 * ln(T[DEF]) + 0.5 * ln(T[SPR]) + 0.3 * ln(T[MP]) - low;
+    default: return ln(T[HP]) + 0.5 * ln(T[DEF]) + 0.5 * ln(T[SPR]) + 0.3 * ln(T[MP]) + mpEff + ailScore(CAST_AILS, 0.35) - low;
   }
 }
 const noOff = s => { const x = s.slice(); x[1] = null; return x; };

@@ -18,10 +18,10 @@ export function partyCard(el, { now, fight, others, hpMin, group, plan, fixer })
     stop(); sig = s; mine = null; if (fix?.put) { fix.sigOn = s; fix.put = false; } else if (fix && !(fix.on && s === fix.sigOn) && !(!fix.on && s === fix.sig)) fix = null; const other = vs?.id; vs = null; await work(false); if (other && sig === s && mine?.who) await against(other, false);
   }
   // one party's results; find as in scoreParty
-  async function score(p, find) { return scoreParty(p.list, { ...fight(), lead: p.lead, find, hold: f => { halt = f; } }); }
-  async function work(find) {
+  async function score(p, find, need = null) { return scoreParty(p.list, { ...fight(), lead: p.lead, find, need, hold: f => { halt = f; } }); }
+  async function work(find, need = null) {
     const me = ++n, p = now(); if (find) { busy = 'Working out this party\'s turns. About 20 seconds…'; show(); }
-    try { const r = await score(p, find); if (me !== n) return; busy = ''; if (r) mine = r; }
+    try { const r = await score(p, find, need); if (me !== n) return; busy = ''; if (r) mine = r; if (need && r?.keep) r.keep(); }
     catch (e) { console.error(e); if (me !== n) return; busy = ''; mine = { problem: 'The results could not be worked out. Try again.' }; }
     show();
   }
@@ -98,5 +98,5 @@ export function partyCard(el, { now, fight, others, hpMin, group, plan, fixer })
       h('p.fine', `Both are played against the same fight, with the same search for turns. A burst within ${pc(TIE)} counts as the same, because the search for turns can differ by that much.`),
       h('div.lab-go', use ? btn(`Switch to ${vs.name}`, () => { vs = null; use(); }) : null, btn('Close the comparison', () => { vs = null; show(); }, '.ghost')));
   }
-  return { draw, results: () => (mine?.who ? mine : null) };
+  return { draw, results: () => (mine?.who ? mine : null), check: need => work(true, need) }; // check: as the button does, with what the turns must look after
 }

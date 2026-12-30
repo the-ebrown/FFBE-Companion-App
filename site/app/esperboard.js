@@ -48,7 +48,8 @@ export function esperStat(R, k, lv) {
 }
 // a unit gets 1% of its esper's stats (board included), more with "all stats gained from espers" (FFBE Wiki, Espers:
 // Siren at 3★ Lv 60 with everything learned gives HP 98, MP 91, ATK 63, DEF 75, MAG 109, SPR 132)
-export const unitShare = (esperStat, boost) => Math.floor(esperStat * (100 + boost) / 10000);
+export const ESPER_BOOST_CAP = 300;
+export const unitShare = (esperStat, boost) => Math.floor(esperStat * (100 + Math.min(ESPER_BOOST_CAP, boost)) / 10000);
 
 /* ---------- the board ---------- */
 // the game's own spacing, in its pixels: tiles 160 square, 128 apart along a row, rows 112 apart and shifted by half a tile

@@ -81,10 +81,19 @@ export function shore(K, order, plan, gear, race, lead, goal) {
     }
     if (s < was + .02) break;
   }
-  // repeats: out, one at a time, as long as nothing changes
-  for (const t of Object.keys(p).map(Number)) for (const u of order) for (let i = (Array.isArray(p[t][u]) ? p[t][u].length : 0) - 1; i >= 0; i--) {
-    const mv = K.units[u].moves[base(p[t][u][i])], k = kindsOf([...mv.fx, ...Object.values(mv.after || {}).flat()]); if (!k.length && !/^(\W*(1|One|All) enem(y|ies): Deal [^;]*;?\s*)+$/i.test(mv.d || '')) continue;
-    const q = without(p, t, u, i), r = run(q); if (r.bad.length <= bad0 && r.tot[T0 - 1] >= now.tot[T0 - 1] * .9995 && later(r) >= Math.max(later(now) * .997, l0 * .985) && safety(r) >= s - .002) { p = q; now = r; s = safety(r); }
+  // repeats: out, as long as nothing changes AND the turn stays a legal cast count (0, 1 single-cast, or full multicast n)
+  for (const t of Object.keys(p).map(Number)) for (const u of order) {
+    const A0 = p[t][u]; if (!Array.isArray(A0) || !A0.length) continue;
+    const n = slotsIn(K, u, p, t);
+    let q = p, rq = now, sq = s;
+    for (let i = A0.length - 1; i >= 0; i--) {
+      const mv = K.units[u].moves[base(q[t][u][i])], k = kindsOf([...mv.fx, ...Object.values(mv.after || {}).flat()]);
+      if (!k.length && !/^(\W*(1|One|All) enem(y|ies): Deal [^;]*;?\s*)+$/i.test(mv.d || '')) continue;
+      const cand = without(q, t, u, i), r = run(cand);
+      if (r.bad.length <= bad0 && r.tot[T0 - 1] >= rq.tot[T0 - 1] * .9995 && later(r) >= Math.max(later(rq) * .997, l0 * .985) && safety(r) >= sq - .002) { q = cand; rq = r; sq = safety(r); }
+    }
+    const left = q[t][u].length;
+    if (left <= 1 || left >= n) { p = q; now = rq; s = sq; }
   }
   return { plan: p, before, after: s };
 }

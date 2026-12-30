@@ -85,6 +85,7 @@ export function chainLine(t) {
 }
 // -> { pct, boost, flat: 6 numbers; res: { el: n }; cond; two: the boost counts with two weapons; kp, km: { race: % }; lb; dw; evade; taunt; esper } or null
 export function readFx(t) {
+  const over = /\s*\[Ignore parameter limit\]$/.test(t);
   t = String(t).replace(/\s*\[Ignore parameter limit\]$/, '');
   let m;
   const p = parseLine(t);
@@ -99,7 +100,7 @@ export function readFx(t) {
     const k = {}, list = m[2].toLowerCase();
     for (const r of RACES) if (list === 'all monster types' || list.includes(r.toLowerCase())) k[r] = +(m[3] || m[4]);
     if (!Object.keys(k).length) return null;
-    return { cond: m[5] || null, ...(m[1] !== 'magic' ? { kp: k } : {}), ...(m[1] !== 'physical' ? { km: k } : {}) };
+    return { cond: m[5] || null, ...(over ? { over: true } : {}), ...(m[1] !== 'magic' ? { kp: k } : {}), ...(m[1] !== 'physical' ? { km: k } : {}) };
   }
   if ((m = chainLine(t))) return m.over ? { cond: m.cond, chainX: m.chain } : { cond: m.cond, chain: m.chain };
   if ((m = /^Increase LB damage (?:by |\()(\d+)%\)?(?: when (.+))?$/.exec(t))) return { cond: m[2] || null, lb: +m[1] };
@@ -107,6 +108,14 @@ export function readFx(t) {
   if ((m = /^(\d+)% chance of evading physical attacks$/.exec(t)) || (m = /^Increase physical evasion \((\d+)%\)$/.exec(t))) return { cond: null, evade: +m[1] };
   if ((m = /^Increase chance of being targeted by (\d+)%$/.exec(t))) return { cond: null, taunt: +m[1] };
   if ((m = /^Increase all stats gained from ([A-Z][\w' ]*?|espers) by (\d+)%$/.exec(t))) return { cond: null, esper: [m[1] === 'espers' ? null : m[1], +m[2]] };
+  if ((m = /^Reduce MP consumption by (\d+)%(?: when (.+))?$/.exec(t))) return { cond: m[2] || null, mpCost: +m[1] };
+  if ((m = /^Recover MP \((\d+(?:\.\d+)?)%\) per turn(?: when (.+))?$/.exec(t))) return { cond: m[2] || null, mpTurn: +m[1] };
+  { const w = / when (.+)$/.exec(t), cond = w ? w[1] : null, b = w ? t.slice(0, w.index) : t;
+    if ((m = /^Increase resistance to all status effects by (\d+)%$/.exec(b))) return { cond, ail: Object.fromEntries(AILMENTS.map(a => [a.toLowerCase(), +m[1]])) };
+    if ((m = /^Increase resistance to (.+?) by (\d+)%$/.exec(b)) || (m = /^Increase (.+?) resistance (?:by |\()(\d+)%\)?(?: to caster)?$/.exec(b))) {
+      const l = m[1].split(/, | and /).map(ailName);
+      if (l.every(Boolean)) return { cond, ail: Object.fromEntries(l.map(a => [a.toLowerCase(), +m[2]])) };
+    } }
   return null;
 }
 
